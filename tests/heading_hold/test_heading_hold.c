@@ -40,6 +40,7 @@ Motor_Result Motor_SetSpeed(Motor_Id id, int32_t target_milli)
 void Motor_StopAll(void)
 {
   g_stop_all_calls++;
+  g_motor_target[MOTOR_1] = g_motor_target[MOTOR_2] = 0;
 }
 
 static void reset_env(void)
@@ -186,6 +187,113 @@ static void test_phase_lock_retry(void)
   assert(st.dv_mmps < 0);
 }
 
+static HeadingHold_Status status(void)
+{
+  HeadingHold_Status out;
+  HeadingHold_GetStatus(&out);
+  return out;
+}
+
+static float wrap_deg(float yaw)
+{
+  while (yaw >= 180.0f) yaw -= 360.0f;
+  while (yaw < -180.0f) yaw += 360.0f;
+  return yaw;
+}
+
+static void test_relative_turn_and_wrap(int direction, int degrees)
+{
+  reset_env();
+  g_att.yaw_deg = 170.0f;
+  assert(HeadingHold_StartTurn(direction * degrees));
+  assert(status().error_01deg == direction * degrees * 10);
+  assert(status().base_mmps == 0);
+  /* 每5ms增加0.25度，即50度/秒；从非零航向开始，多次跨过±180度。 */
+  for (int i = 1; i <= degrees * 4; ++i)
+  {
+    float yaw = wrap_deg(170.0f + (float)(direction * i) * 0.25f);
+    step_5ms(yaw, (float)direction * 50.0f);
+    assert(status().state == HEADING_HOLD_RUNNING);
+    assert(g_motor_target[MOTOR_1] == -g_motor_target[MOTOR_2]);
+    int32_t speed = g_motor_target[MOTOR_1];
+    if (speed < 0) speed = -speed;
+    assert(speed <= HEADING_TURN_WHEEL_LIMIT_MMPS * CHASSIS_MILLI_PER_MMPS_X100 / 100);
+    if (i == 1)
+    {
+      assert(direction * g_motor_target[MOTOR_1] < 0);
+    }
+  }
+  assert(status().error_01deg == 0);
+  float final_yaw = wrap_deg(170.0f + (float)(direction * degrees));
+  for (unsigned i = 0U; i <= HEADING_TURN_SETTLE_MS / HEADING_PERIOD_MS; ++i)
+  {
+    step_5ms(final_yaw, 0.0f);
+  }
+  assert(status().state == HEADING_HOLD_DONE);
+  assert(status().error_01deg == 0 && status().dv_mmps == 0);
+  assert(g_motor_target[MOTOR_1] == 0 && g_motor_target[MOTOR_2] == 0);
+  step_5ms(final_yaw, 0.0f);
+  assert(g_stop_all_calls == 2U); /* 启动清除旧目标，完成时停止。 */
+}
+
+static void test_turn_failure_and_transitions(void)
+{
+  reset_env();
+  assert(!HeadingHold_StartTurn(0));
+  assert(!HeadingHold_StartTurn(HEADING_TURN_MAX_DEG + 1));
+  assert(!HeadingHold_StartTurn(-HEADING_TURN_MAX_DEG - 1));
+  g_att.calibrated = false;
+  assert(!HeadingHold_StartTurn(360));
+  g_att.calibrated = true;
+  assert(HeadingHold_StartTurn(360));
+  g_att.heading_continuous = false;
+  step_5ms(0.0f, 0.0f);
+  assert(status().state == HEADING_HOLD_FAULT);
+  assert(g_motor_target[0] == 0 && g_motor_target[1] == 0);
+
+  reset_env();
+  g_tick = UINT32_MAX - 100U;
+  g_att.timestamp_ms = g_tick;
+  assert(HeadingHold_StartTurn(360));
+  g_tick += HEADING_TURN_TIMEOUT_BASE_MS + 360U * HEADING_TURN_TIMEOUT_PER_DEG_MS;
+  HeadingHold_Task();
+  assert(status().state == HEADING_HOLD_TIMEOUT);
+  assert(g_motor_target[0] == 0 && g_motor_target[1] == 0);
+
+  reset_env();
+  assert(HeadingHold_StartTurn(1));
+  step_5ms(2.0f, 0.0f); /* 越过目标后必须反向修正。 */
+  assert(status().error_01deg == -10 && status().dv_mmps > 0);
+  step_5ms(1.0f, 10.0f);
+  for (unsigned i = 0U; i < 25U; ++i) step_5ms(1.0f, 10.0f);
+  assert(status().state == HEADING_HOLD_RUNNING); /* 角度到位但转速未降下来。 */
+  assert(HeadingHold_Start(600, 0));
+  step_5ms(1.0f, 0.0f);
+  assert(status().base_mmps == 600);
+  assert(g_motor_target[0] > 0 && g_motor_target[1] > 0);
+}
+
+static void test_switch_relative_target_without_restart(void)
+{
+  reset_env();
+  g_att.yaw_deg = 170.0f;
+  assert(HeadingHold_Start(600, 20));
+  step_5ms(-175.0f, 0.0f);
+  int32_t left_before = g_motor_target[0], right_before = g_motor_target[1];
+  int16_t dv_before = status().dv_mmps;
+  assert(!HeadingHold_SetRelativeTarget(181));
+  assert(HeadingHold_SetRelativeTarget(0));
+  assert(status().error_01deg == -150); /* 原始170度减当前-175度，最短误差为-15度。 */
+  assert(status().dv_mmps == dv_before);
+  assert(g_motor_target[0] == left_before && g_motor_target[1] == right_before);
+  assert(g_stop_all_calls == 0U);
+  for (unsigned i = 0U; i < 5U; ++i) step_5ms(-175.0f, 0.0f);
+  assert(status().dv_mmps > 0);
+  assert(status().base_mmps == 450); /* 600基准，保留原有大误差降速。 */
+  assert(HeadingHold_StartTurn(360));
+  assert(!HeadingHold_SetRelativeTarget(0));
+}
+
 int main(void)
 {
   test_uncalibrated_and_bounds();
@@ -194,6 +302,11 @@ int main(void)
   test_rate_damping();
   test_attitude_fault();
   test_phase_lock_retry();
+  test_relative_turn_and_wrap(1, 360);
+  test_relative_turn_and_wrap(-1, 360);
+  test_relative_turn_and_wrap(1, 1080);
+  test_turn_failure_and_transitions();
+  test_switch_relative_target_without_restart();
   printf("heading_hold host tests passed\n");
   return 0;
 }

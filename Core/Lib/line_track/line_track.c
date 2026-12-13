@@ -39,12 +39,13 @@ static void finish(LineTrack_State reason)
   Chassis_Stop();
 }
 
-bool LineTrack_Start(int32_t cruise_mmps)
+static bool start(int32_t cruise_mmps, int32_t initial_base_mmps, bool takeover)
 {
   uint32_t saved;
   int32_t init_pos;
 
-  if (cruise_mmps < CHASSIS_CRUISE_MIN_MMPS || cruise_mmps > CHASSIS_CRUISE_MAX_MMPS)
+  if (cruise_mmps < CHASSIS_CRUISE_MIN_MMPS || cruise_mmps > CHASSIS_CRUISE_MAX_MMPS ||
+      initial_base_mmps <= 0 || initial_base_mmps > cruise_mmps)
   {
     return false;
   }
@@ -55,16 +56,19 @@ bool LineTrack_Start(int32_t cruise_mmps)
   g_cruise = (int16_t)cruise_mmps;
   g_err = (int16_t)init_pos;
   g_d_q4 = 0;
-  g_base = (int16_t)cruise_mmps;
+  g_base = (int16_t)initial_base_mmps;
   g_lost_ms = 0U;
   g_wide_ms = 0U;
   g_last_ms = HAL_GetTick();
 
-  Chassis_Reset();
-  if (!Chassis_Drive(cruise_mmps, 0))
+  if (!takeover)
   {
-    g_state = LINE_TRACK_FAULT;
-    return false;
+    Chassis_Reset();
+    if (!Chassis_Drive(cruise_mmps, 0))
+    {
+      g_state = LINE_TRACK_FAULT;
+      return false;
+    }
   }
 
   /* 保留表决历史与 g_last_pos，实现零预热平滑重入。 */
@@ -76,6 +80,17 @@ bool LineTrack_Start(int32_t cruise_mmps)
   g_state = LINE_TRACK_RUNNING;
   __set_PRIMASK(saved);
   return true;
+}
+
+bool LineTrack_Start(int32_t cruise_mmps)
+{
+  return start(cruise_mmps, cruise_mmps, false);
+}
+
+bool LineTrack_TakeOver(int32_t cruise_mmps, int32_t initial_base_mmps)
+{
+  /* 前一外环已释放；保留底盘差速及电机目标，下一控制拍更新循迹输出。 */
+  return start(cruise_mmps, initial_base_mmps, true);
 }
 
 void LineTrack_Stop(void)

@@ -28,6 +28,9 @@ typedef struct
 
 /* 前台启动纯灰度循迹（无限时，需手动停机或触发保护停机）；任意状态可重入。 */
 bool LineTrack_Start(int32_t cruise_mmps);
+/* 前台连续接管：调用者先释放原外环，保留当前电机目标及差速，不重新启用PI。
+ * initial_base_mmps为交接时基速，首次5ms控制拍后按循迹误差调整。 */
+bool LineTrack_TakeOver(int32_t cruise_mmps, int32_t initial_base_mmps);
 
 /* 仅释放外环控制权，不主动修改电机输出。 */
 void LineTrack_Stop(void);

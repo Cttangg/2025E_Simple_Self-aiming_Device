@@ -62,8 +62,10 @@ int main(void)
   Display_SetState(DISPLAY_RUN);
   Display_SetPath(DISPLAY_PATH_AC);
   Display_OnKeyPressed(KEY_ID_1);
+  Display_SetTask(1U);
   Display_Task();
   Display_OnKeyPressed(KEY_ID_3);
+  Display_SetTask(3U);
   Display_Task();
   assert(submits == 1U); /* 忙时保留最新状态，不覆盖发送中的画面。 */
   busy = false;
@@ -94,12 +96,16 @@ int main(void)
 
   submit_result = OLED_ERR_BUSY;
   Display_OnKeyPressed(KEY_ID_4);
+  Display_SetTask(4U);
   Display_Task();
   assert(submits == previous + 1U);
   submit_result = OLED_OK;
   Display_Task();
   assert(submits == previous + 2U); /* 请求未被接受则不能清除刷新标志。 */
   expect_line(3, "TASK: H4 KEY:K4");
+  Display_OnKeyPressed(KEY_ID_2);
+  Display_Task();
+  expect_line(3, "TASK: H4 KEY:K2"); /* 取消按键不改变所选题号。 */
 
   ready = false;
   Display_Task();
@@ -122,6 +128,9 @@ int main(void)
   calibrated = true;
   Display_Task();
   expect_line(0, "IMU: READY");
+  Display_SetState(DISPLAY_TIMEOUT);
+  Display_Task();
+  expect_line(1, "STATE: TIMEOUT");
   puts("Display state, deferred refresh and key selection tests passed");
   return 0;
 }

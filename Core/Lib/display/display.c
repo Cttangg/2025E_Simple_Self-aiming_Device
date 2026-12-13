@@ -6,9 +6,9 @@
 #include <string.h>
 
 enum { IMU_CALIBRATING = 0, IMU_READY, IMU_ERROR, IMU_UNKNOWN };
-static const char g_state_names[][6] = {"IDLE", "RUN", "DONE", "FAULT"};
+static const char g_state_names[][8] = {"IDLE", "RUN", "DONE", "FAULT", "READY", "START", "CANCEL", "TIMEOUT"};
 static const char g_path_names[][3] = {"--", "AB", "AC", "BC", "CB", "CD", "BD", "DA"};
-static uint8_t g_imu, g_state, g_path, g_task;
+static uint8_t g_imu, g_state, g_path, g_task, g_key;
 static bool g_dirty, g_polled;
 static uint32_t g_last_poll_ms;
 
@@ -28,6 +28,7 @@ void Display_Init(void)
   g_state = DISPLAY_IDLE;
   g_path = DISPLAY_PATH_NONE;
   g_task = 0U;
+  g_key = 0U;
   g_dirty = true;
   g_polled = false;
 }
@@ -50,11 +51,20 @@ void Display_SetPath(Display_Path path)
   }
 }
 
+void Display_SetTask(uint8_t question)
+{
+  if (question <= KEY_COUNT && g_task != question)
+  {
+    g_task = question;
+    g_dirty = true;
+  }
+}
+
 void Display_OnKeyPressed(Key_Id key)
 {
-  if ((unsigned)key < KEY_COUNT && g_task != (uint8_t)(key + 1U))
+  if ((unsigned)key < KEY_COUNT && g_key != (uint8_t)(key + 1U))
   {
-    g_task = (uint8_t)(key + 1U);
+    g_key = (uint8_t)(key + 1U);
     g_dirty = true;
   }
 }
@@ -99,8 +109,11 @@ void Display_Task(void)
   {
     lines[3][6] = 'H';
     lines[3][7] = (char)('0' + g_task);
+  }
+  if (g_key != 0U)
+  {
     lines[3][13] = 'K';
-    lines[3][14] = (char)('0' + g_task);
+    lines[3][14] = (char)('0' + g_key);
   }
   /* 驱动同步复制64字节文本，返回后栈缓冲可立即复用。 */
   if (OLED_ShowFourLines(lines[0], lines[1], lines[2], lines[3]) == OLED_OK)

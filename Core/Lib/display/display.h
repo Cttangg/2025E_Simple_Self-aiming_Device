@@ -9,6 +9,10 @@ typedef enum
   DISPLAY_RUN,
   DISPLAY_DONE,
   DISPLAY_FAULT,
+  DISPLAY_READY,
+  DISPLAY_START,
+  DISPLAY_CANCEL,
+  DISPLAY_TIMEOUT,
   DISPLAY_STATE_COUNT
 } Display_State;
 
@@ -31,7 +35,9 @@ void Display_Task(void);
 /* 为上层路线状态机预留，默认IDLE和--；本模块不推断或启动运动。 */
 void Display_SetState(Display_State state);
 void Display_SetPath(Display_Path path);
-/* 由现有按键事件消费者转发，不再次弹出按键队列；KEY1..4对应H1..4。 */
+/* 题号与最后物理按键分开保存；运行中取消不能误改所选题号。 */
+void Display_SetTask(uint8_t question);
+/* 只记录最后按下的KEY，不选择题号，不再次弹出按键队列。 */
 void Display_OnKeyPressed(Key_Id key);
 
 #endif

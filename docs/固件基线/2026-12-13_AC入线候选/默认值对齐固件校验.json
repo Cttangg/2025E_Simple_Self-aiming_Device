@@ -1,0 +1,42 @@
+{
+  "change": "AC_TEST_REL_DEG -39 -> -37；其余控制默认值不变",
+  "board_programmed_this_turn": false,
+  "files": [
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Debug/stm32_Integrated_Track_Tracking_Car.bin",
+      "bytes": 44724,
+      "sha256": "d962037e0a79c38a6297f8a3f852e2e49259726c950fba08471d48010443b0af"
+    },
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Debug/stm32_Integrated_Track_Tracking_Car.elf",
+      "bytes": 1392188,
+      "sha256": "cfd846642691ff0c7b1a4d18e3d53d2e1cc933d2be6f71535a04611912caa9a9"
+    },
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Debug/stm32_Integrated_Track_Tracking_Car.map",
+      "bytes": 886208,
+      "sha256": "66ef54e34400183514f5f5e03c7090cfb8bc1f8e28d8fd6bfad9fa94a98222cd"
+    },
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Release/stm32_Integrated_Track_Tracking_Car.bin",
+      "bytes": 39652,
+      "sha256": "a7b37b116edd6cb9280dc592a45997b26ba117f633318a7214ade9e37a1dccfe"
+    },
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Release/stm32_Integrated_Track_Tracking_Car.elf",
+      "bytes": 98292,
+      "sha256": "c6c16e1a61593fbe8721f9e3eac4389c493269b1e33510f0935660faff8101f7"
+    },
+    {
+      "path": "build/baselines/2026-12-13_默认参数对齐/Release/stm32_Integrated_Track_Tracking_Car.map",
+      "bytes": 339751,
+      "sha256": "3b422bc1bc5ae26a4e16259981240de5348cfbd4b8d296770afc96b26d4bfff7"
+    }
+  ],
+  "source_snapshot": {
+    "path": "build/baselines/2026-12-13_默认参数对齐/source_snapshot.zip",
+    "sha256": "d6561e82cc3b9dd8e673d204ae8e4d6a633a56dbba38f67ba4d928064b464365",
+    "bytes": 18350767
+  },
+  "head": "b72d7434ad59b50ef6e6a5ee6eaa66dc8e398c37"
+}

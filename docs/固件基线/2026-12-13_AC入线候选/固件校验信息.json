@@ -1,0 +1,83 @@
+{
+  "recorded_at": "2026-12-13T21:39:19.177214+08:00",
+  "baseline": "2026-12-13_AC入线候选",
+  "head": "b72d7434ad59b50ef6e6a5ee6eaa66dc8e398c37",
+  "branch": "main",
+  "working_tree_dirty": true,
+  "board_flash_readback_verified": false,
+  "config_files": 12,
+  "object_macros": 245,
+  "artifacts": [
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Debug/CMakeCache.txt",
+      "bytes": 17656,
+      "sha256": "9fbe6dc32ccf1f11bed35c976dac696aefe19cb75e3e121538eae06850cfcf17"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Debug/stm32_Integrated_Track_Tracking_Car.bin",
+      "bytes": 44724,
+      "sha256": "8c9e878856f4452f92c6ee8b87cbf65c2564db674019e69301d5482d6b7d02b5"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Debug/stm32_Integrated_Track_Tracking_Car.elf",
+      "bytes": 1392188,
+      "sha256": "129cea404cb596ac2ac02b9b184f6f6d5c766c1db2c92da1bc48a91a9a658076"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Debug/stm32_Integrated_Track_Tracking_Car.map",
+      "bytes": 886208,
+      "sha256": "66ef54e34400183514f5f5e03c7090cfb8bc1f8e28d8fd6bfad9fa94a98222cd"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Release/CMakeCache.txt",
+      "bytes": 17603,
+      "sha256": "734cf3ba88f2b49e15f456fc6b835b9ba564a83055123cc26f7cf953a13f3e35"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Release/stm32_Integrated_Track_Tracking_Car.bin",
+      "bytes": 39652,
+      "sha256": "50672a9ecc7bba035b3a30967d53327c776bc819de0ca50597d72cc0437e2330"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Release/stm32_Integrated_Track_Tracking_Car.elf",
+      "bytes": 98292,
+      "sha256": "fad71091b6e38cb3e95c13f49c53006f710ade707d285f5705dbe855ed1cc9d0"
+    },
+    {
+      "path": "build/baselines/2026-12-13_AC入线候选/firmware/Release/stm32_Integrated_Track_Tracking_Car.map",
+      "bytes": 339751,
+      "sha256": "3b422bc1bc5ae26a4e16259981240de5348cfbd4b8d296770afc96b26d4bfff7"
+    },
+    {
+      "path": "docs/固件基线/2026-12-13_AC入线候选/测试原始记录.zip",
+      "bytes": 710862,
+      "sha256": "60ad6b2cae6becffffbc9840e2ff5996c596831e43d4784ec65eface75082a3d"
+    },
+    {
+      "path": "docs/固件基线/2026-12-13_AC入线候选/配置源码快照.md",
+      "bytes": 12440,
+      "sha256": "09241b400b5b9291c1d870ca3c9872301abd8985a0c3890e5bf0cab173dbe89b"
+    },
+    {
+      "path": "docs/固件基线/2026-12-13_AC入线候选/宏源码清单.csv",
+      "bytes": 19526,
+      "sha256": "f8d6f05023a8fc1e289a60f93ca95d24fb929f7b250107ce93b3a1ad29271478"
+    },
+    {
+      "path": "docs/固件基线/2026-12-13_AC入线候选/实测汇总.csv",
+      "bytes": 3828,
+      "sha256": "40b6e0d055c23266ecce85f1c354ce1fcdfa2e20f9ae4634e03b565d29fe19f9"
+    }
+  ],
+  "compiler_version": "arm-none-eabi-gcc.exe (GNU Tools for STM32 14.3.rel1.20251027-0700) 14.3.1 20250623",
+  "source_snapshot": {
+    "path": "build/baselines/2026-12-13_AC入线候选/source_snapshot.zip",
+    "sha256": "314f4d180ba1b08fc625135378e50edd2d1859a00c9b1c961f740170763f9d2f",
+    "bytes": 30942199,
+    "files": 1312,
+    "excluded": [
+      "Git内部目录及忽略文件",
+      "docs/固件基线（独立留存，避免循环哈希）"
+    ]
+  }
+}

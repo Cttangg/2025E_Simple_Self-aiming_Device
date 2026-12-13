@@ -33,6 +33,7 @@
 #include "heading_hold.h"
 #include "ac_test.h"
 #include "display.h"
+#include "task_app.h"
 
 /* USER CODE END Includes */
 
@@ -146,6 +147,7 @@ int main(void)
   ImuAttitude_Init();
   (void)OLED_Init();
   Display_Init();
+  TaskApp_Init();
   DebugSerial_Init();
 
   /* USER CODE END 2 */
@@ -158,6 +160,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     ImuAttitude_Task();
+    TaskApp_Task();
     AcTest_Task();
     LineTrack_Task();
     HeadingHold_Task();

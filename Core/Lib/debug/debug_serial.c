@@ -8,12 +8,15 @@
 #endif
 #include "uart.h"
 #include "key.h"
+#include "key_config.h"
+#include "task_app.h"
 #include "grayscale.h"
 #include "chassis_config.h"
 #include "line_track.h"
 #include "heading_hold.h"
 #include "ac_test.h"
 #include "ac_test_config.h"
+#include "q2_probe_config.h"
 #include "icm45686.h"
 #include "indicator.h"
 #include "display.h"
@@ -25,8 +28,10 @@
 static char g_tx[128], g_command[48];
 static uint16_t g_length, g_sent;
 static uint8_t g_command_length, g_discard;
+/* 控制事件立即转发；串口提示独立暂存，背压不推迟按键启停。 */
+static uint8_t g_key_log[KEY_EVENT_QUEUE_SIZE], g_key_head, g_key_tail, g_key_count;
 static uint32_t g_last_send;
-static uint8_t g_scope; /* 0：综合；1/2：电机5ms；3/4/5：循迹/航向/AC捕线10ms。 */
+static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5/7/8外环10ms；6双轮启动20ms。 */
 #ifdef MOTOR_SPIN_TEST
 static uint16_t g_spin_read_index;
 static uint32_t g_spin_last_frame_ms;
@@ -134,18 +139,41 @@ static void command(void)
     count++;
   }
 
+  if (count <= 1U && strcmp(cmd, "q2test") == 0)
+  {
+    if (AcTest_StartQ2Probe(count == 1U ? values[0] : Q2_PROBE_CRUISE_MMPS)) { TaskApp_Release(); }
+    return;
+  }
+  if (count <= 3U && strcmp(cmd, "acfix") == 0)
+  {
+    if (AcTest_StartWithCorrection(count >= 1U ? values[0] : AC_TEST_CRUISE_MMPS,
+        count >= 2U ? values[1] : AC_TEST_REL_DEG,
+        count == 3U ? values[2] : AC_TEST_CORRECTION_REL_DEG)) { TaskApp_Release(); }
+    return;
+  }
   if (count <= 2U && strcmp(cmd, "ac") == 0)
   {
-    (void)AcTest_Start(count >= 1U ? values[0] : AC_TEST_CRUISE_MMPS,
-                       count == 2U ? values[1] : AC_TEST_REL_DEG);
+    if (AcTest_Start(count >= 1U ? values[0] : AC_TEST_CRUISE_MMPS,
+                    count == 2U ? values[1] : AC_TEST_REL_DEG)) { TaskApp_Release(); }
     return;
   }
   if (count <= 1U && strcmp(cmd, "go") == 0)
   {
     if (LineTrack_Start(count == 1U ? values[0] : CHASSIS_CRUISE_MMPS))
     {
+      TaskApp_Release();
       AcTest_Release();
       HeadingHold_Stop();
+    }
+    return;
+  }
+  if (count == 1U && strcmp(cmd, "imu") == 0)
+  {
+    if (HeadingHold_StartTurn(values[0]))
+    {
+      TaskApp_Release();
+      AcTest_Release();
+      LineTrack_Stop();
     }
     return;
   }
@@ -154,6 +182,7 @@ static void command(void)
     if (HeadingHold_Start(count >= 1U ? values[0] : CHASSIS_CRUISE_MMPS,
                           count == 2U ? values[1] : 0))
     {
+      TaskApp_Release();
       AcTest_Release();
       LineTrack_Stop();
     }
@@ -173,6 +202,7 @@ static void command(void)
   {
     if (strcmp(cmd, "stop") == 0)
     {
+      TaskApp_Release();
       AcTest_Release();
       LineTrack_Stop();
       HeadingHold_Stop();
@@ -197,6 +227,7 @@ static void command(void)
   if (count == 3U && strcmp(cmd, "spin_step") == 0)
   {
     g_spin_error = MotorSpin_Start(values[0], values[1], (uint32_t)values[2]);
+    if (g_spin_error == MOTOR_OK) { TaskApp_Release(); }
     g_spin_reply = g_spin_error == MOTOR_OK ? 3U : 4U;
     return;
   }
@@ -204,6 +235,7 @@ static void command(void)
   {
     Motor_Id selected = cmd[5] == '1' ? MOTOR_1 : MOTOR_2;
     g_spin_error = MotorSpin_StartWheel(selected, values[0], values[1], (uint32_t)values[2]);
+    if (g_spin_error == MOTOR_OK) { TaskApp_Release(); }
     g_spin_reply = g_spin_error == MOTOR_OK ? 3U : 4U;
     return;
   }
@@ -211,15 +243,23 @@ static void command(void)
   if (count == 1U)
   {
     int32_t value = values[0];
-    if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 5)
+    if (strcmp(cmd, "acgate") == 0)
+    {
+      (void)AcTest_SetEntryTurnAngle(value);
+    }
+    else if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 8)
     {
       g_scope = (uint8_t)value;
       g_last_send = HAL_GetTick();
     }
+    else if (strcmp(cmd, "accel") == 0)
+    {
+      (void)Motor_SetStartupAcceleration(value);
+    }
     else if (value == 0 || value == 1)
     {
-      if (strcmp(cmd, "led") == 0) { LED_Set(value != 0); }
-      else if (strcmp(cmd, "buzzer") == 0) { Buzzer_Set(value != 0); }
+      if (strcmp(cmd, "led") == 0) { TaskApp_ManualIndicators(); LED_Set(value != 0); }
+      else if (strcmp(cmd, "buzzer") == 0) { TaskApp_ManualIndicators(); Buzzer_Set(value != 0); }
     }
     return;
   }
@@ -235,6 +275,7 @@ static void command(void)
     LineTrack_Stop();
     HeadingHold_Stop();
     Motor_Result result = Motor_SetOutput(id, (int16_t)values[1]);
+    if (result == MOTOR_OK) { TaskApp_Release(); }
 #ifdef MOTOR_SPIN_TEST
     if (result != MOTOR_OK) { g_spin_error = result; g_spin_reply = 4U; }
 #else
@@ -246,6 +287,7 @@ static void command(void)
     Motor_Result result = Motor_SetSpeed(id, values[1]);
     if (result == MOTOR_OK)
     {
+      TaskApp_Release();
       AcTest_Release();
       LineTrack_Stop();
       HeadingHold_Stop();
@@ -268,6 +310,7 @@ static void command(void)
 }
 void DebugSerial_Init(void)
 {
+  g_key_head = g_key_tail = g_key_count = 0U;
   g_length = g_sent = 0U;
   g_command_length = g_discard = g_scope = 0U;
   g_last_send = HAL_GetTick();
@@ -368,20 +411,46 @@ static void speed_field(int32_t milli)
   append((char)('0' + magnitude % 10U));
   append(',');
 }
-static void ac_telemetry(void)
+static void ac_telemetry(bool correction)
 {
   AcTest_Status status;
   AcTest_GetStatus(&status);
   fw_prefix();
   field((int32_t)HAL_GetTick());
   field((int32_t)status.elapsed_ms);
+  if (correction)
+  {
+    field((int32_t)status.line_elapsed_ms);
+    field((int32_t)status.correction_elapsed_ms);
+  }
   field(status.heading.error_01deg);
+  if (correction) { field(status.heading.rate_01dps); }
   field(status.heading.dv_mmps);
   field(status.heading.base_mmps);
   binary_field(status.bitmap);
   number(status.state);
   append('\n');
 }
+static void q2_probe_telemetry(void)
+{
+  AcTest_Status status;
+  AcTest_GetStatus(&status);
+  fw_prefix();
+  field((int32_t)HAL_GetTick());
+  field((int32_t)status.elapsed_ms);
+  field((int32_t)status.line_elapsed_ms);
+  field((int32_t)status.probe_arc_ms);
+  field(status.probe_yaw_01deg);
+  field(status.probe_exit_error_01deg);
+  field(status.probe_rate_01dps);
+  field(status.probe_line.error_01mm);
+  field(status.probe_line.dv_mmps);
+  field(status.probe_line.base_mmps);
+  binary_field(status.bitmap);
+  number(status.state);
+  append('\n');
+}
+
 static void heading_telemetry(void)
 {
   HeadingHold_Status status;
@@ -407,6 +476,21 @@ static void line_telemetry(void)
   binary_field(status.bitmap);
   number(status.state);
   append('\n');
+}
+static void startup_telemetry(void)
+{
+  fw_prefix();
+  field((int32_t)HAL_GetTick());
+  for (uint8_t i = 0U; i < MOTOR_COUNT; ++i)
+  {
+    Motor_SpeedSample sample = {0};
+    (void)Motor_GetSpeedSample((Motor_Id)i, &sample);
+    speed_field(sample.speed_milli);
+    speed_field(sample.reference_milli);
+    speed_field(sample.target_milli);
+    number(Motor_GetOutput((Motor_Id)i));
+    append(i + 1U == MOTOR_COUNT ? '\n' : ',');
+  }
 }
 static void response_telemetry(void)
 {
@@ -455,6 +539,17 @@ static void telemetry(void)
 }
 void DebugSerial_Task(void)
 {
+  Key_Event event;
+  if (Key_ReadEvent(&event))
+  {
+    TaskApp_OnKeyEvent(&event);
+    if (event.type == KEY_EVENT_PRESSED && event.key < KEY_COUNT && g_key_count < KEY_EVENT_QUEUE_SIZE)
+    {
+      g_key_log[g_key_head] = event.key;
+      g_key_head = (uint8_t)((g_key_head + 1U) % KEY_EVENT_QUEUE_SIZE);
+      ++g_key_count;
+    }
+  }
   uint8_t rx_chunk[32];
   uint16_t rx_count = UART_Read(UART_P1, rx_chunk, sizeof(rx_chunk));
   uint16_t written = 0U;
@@ -477,30 +572,30 @@ void DebugSerial_Task(void)
   }
   if (g_sent == g_length)
   {
-    Key_Event event;
     g_sent = g_length = 0U;
 #ifdef MOTOR_SPIN_TEST
     bool spin_active = spin_telemetry();
     if (!spin_active)
     {
 #endif
-    if (Key_ReadEvent(&event))
+    if (g_key_count != 0U)
     {
-      if (event.type == KEY_EVENT_PRESSED)
-      {
-        Display_OnKeyPressed((Key_Id)event.key);
-        const char *prefix = "key id=";
-        const char *suffix = " pressed\n";
-        while (*prefix) { append(*prefix++); }
-        number(event.key + 1U);
-        while (*suffix) { append(*suffix++); }
-      }
+      const char *prefix = "key id=";
+      const char *suffix = " pressed\n";
+      while (*prefix) { append(*prefix++); }
+      number(g_key_log[g_key_tail] + 1U);
+      g_key_tail = (uint8_t)((g_key_tail + 1U) % KEY_EVENT_QUEUE_SIZE);
+      --g_key_count;
+      while (*suffix) { append(*suffix++); }
     }
-    uint32_t period = g_scope == 0U ? 50U : (g_scope <= 2U ? 5U : 10U);
+    uint32_t period = g_scope == 0U ? 50U : (g_scope == 6U ? 20U : (g_scope <= 2U ? 5U : 10U));
     if (!g_length && (uint32_t)(HAL_GetTick() - g_last_send) >= period)
     {
       g_last_send = HAL_GetTick();
-      if (g_scope == 5U) { ac_telemetry(); }
+      if (g_scope == 6U) { startup_telemetry(); }
+      else if (g_scope == 8U) { q2_probe_telemetry(); }
+      else if (g_scope == 7U) { ac_telemetry(true); }
+      else if (g_scope == 5U) { ac_telemetry(false); }
       else if (g_scope == 4U) { heading_telemetry(); }
       else if (g_scope == 3U) { line_telemetry(); }
       else if (g_scope) { response_telemetry(); }

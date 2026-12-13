@@ -1,26 +1,63 @@
 #include "ac_test.h"
 #include "ac_test_config.h"
+#include "q2_probe_config.h"
 #include "chassis.h"
 #include "grayscale.h"
 #include "line_track.h"
 #include "main.h"
+#include "imu_attitude.h"
+#include "heading_hold_config.h"
 #include <stddef.h>
 
 static AcTest_Status g_status;
 static uint32_t g_start_ms;
+static uint32_t g_correction_start_ms;
+static int16_t g_correction_rel_deg, g_cruise_mmps;
+static int16_t g_entry_turn_01deg = AC_TEST_ENTRY_TURN_DEG * 10;
+static int16_t g_correction_initial_error;
+static bool g_correct_after_line;
+static bool g_q2_probe;
+static int32_t g_probe_prev_yaw_mdeg, g_probe_yaw_mdeg;
+
+static int32_t wrap_mdeg(int32_t angle)
+{
+  angle %= 360000;
+  return angle >= 180000 ? angle - 360000 : (angle < -180000 ? angle + 360000 : angle);
+}
+
+static bool read_probe_attitude(int32_t *yaw, int16_t *rate)
+{
+  ImuAttitude_Sample sample;
+  if (!ImuAttitude_GetLatest(&sample) || !sample.calibrated || !sample.heading_continuous)
+  {
+    return false;
+  }
+  *yaw = (int32_t)(sample.yaw_deg * 1000.0f) * HEADING_YAW_SIGN;
+  float dps = sample.yaw_rate_valid ? sample.yaw_rate_dps : sample.gyro_dps[2];
+  *rate = (int16_t)(dps * 10.0f * HEADING_YAW_SIGN);
+  return true;
+}
+
+static bool active(void)
+{
+  return g_status.state == AC_TEST_RUNNING || g_status.state == AC_TEST_CORRECTING ||
+         g_status.state == AC_TEST_TRACKING;
+}
 
 static void finish(AcTest_State state)
 {
   HeadingHold_Stop();
+  LineTrack_Stop();
   Chassis_Stop();
   g_status.state = (uint8_t)state;
 }
 
-bool AcTest_Start(int32_t cruise_mmps, int32_t rel_deg)
+static bool start(int32_t cruise_mmps, int32_t rel_deg, bool correct, int32_t correction_rel_deg)
 {
   LineTrack_Status line;
   LineTrack_GetStatus(&line);
-  if (g_status.state == AC_TEST_RUNNING || !Grayscale_IsAllWhite(line.bitmap) ||
+  if (active() || correction_rel_deg < -180 || correction_rel_deg > 180 ||
+      !Grayscale_IsAllWhite(line.bitmap) ||
       !Grayscale_IsAllWhite(Grayscale_Read()))
   {
     return false;
@@ -31,43 +68,188 @@ bool AcTest_Start(int32_t cruise_mmps, int32_t rel_deg)
   }
   LineTrack_Stop();
   g_start_ms = HAL_GetTick();
-  g_status.elapsed_ms = 0U;
+  g_status = (AcTest_Status){0};
+  g_q2_probe = false;
+  g_correct_after_line = correct;
+  g_correction_rel_deg = (int16_t)correction_rel_deg;
+  g_cruise_mmps = (int16_t)cruise_mmps;
   g_status.bitmap = 0U;
   HeadingHold_GetStatus(&g_status.heading);
   g_status.state = AC_TEST_RUNNING;
   return true;
 }
 
+bool AcTest_Start(int32_t cruise_mmps, int32_t rel_deg)
+{
+  return start(cruise_mmps, rel_deg, false, 0);
+}
+
+bool AcTest_StartWithCorrection(int32_t cruise_mmps, int32_t rel_deg, int32_t correction_rel_deg)
+{
+  return start(cruise_mmps, rel_deg, true, correction_rel_deg);
+}
+
+bool AcTest_StartQ2Probe(int32_t cruise_mmps)
+{
+  int32_t yaw;
+  int16_t rate;
+  if (!read_probe_attitude(&yaw, &rate) || !start(cruise_mmps, 0, false, 0))
+  {
+    return false;
+  }
+  g_q2_probe = true;
+  g_probe_prev_yaw_mdeg = yaw;
+  g_probe_yaw_mdeg = 0;
+  g_status.probe_exit_error_01deg = -1800;
+  g_status.probe_rate_01dps = rate;
+  return true;
+}
+
+bool AcTest_SetEntryTurnAngle(int32_t angle_deg)
+{
+  if (active() || angle_deg < 0 || angle_deg > 90)
+  {
+    return false;
+  }
+  g_entry_turn_01deg = (int16_t)(angle_deg * 10);
+  return true;
+}
+
 void AcTest_Task(void)
 {
-  if (g_status.state != AC_TEST_RUNNING)
+  if (!active())
   {
     return;
   }
   LineTrack_Status line;
   LineTrack_GetStatus(&line);
   g_status.bitmap = line.bitmap;
-  g_status.elapsed_ms = HAL_GetTick() - g_start_ms;
-  /* 复用始终运行的1ms灰度表决，无起步盲区，也不要求全黑才停止。 */
-  if (!Grayscale_IsAllWhite(g_status.bitmap))
+  uint32_t now = HAL_GetTick();
+  g_status.elapsed_ms = now - g_start_ms;
+  if (g_q2_probe)
   {
-    finish(AC_TEST_LINE_REACHED);
+    int32_t yaw;
+    if (!read_probe_attitude(&yaw, &g_status.probe_rate_01dps))
+    {
+      finish(AC_TEST_FAULT);
+      return;
+    }
+    g_probe_yaw_mdeg += wrap_mdeg(yaw - g_probe_prev_yaw_mdeg);
+    g_probe_prev_yaw_mdeg = yaw;
+    g_status.probe_yaw_01deg = g_probe_yaw_mdeg / 100;
+    g_status.probe_exit_error_01deg = (int16_t)(wrap_mdeg(-180000 - g_probe_yaw_mdeg) / 100);
+    g_status.probe_line = line;
+    if (g_status.state == AC_TEST_TRACKING)
+    {
+      g_status.probe_arc_ms = g_status.elapsed_ms - g_status.line_elapsed_ms;
+    }
+  }
+  if (g_status.state == AC_TEST_TRACKING)
+  {
+    /* 仅本段巡线采用全白即停，不等待通用循迹的300ms丢线保护。 */
+    if (Grayscale_IsAllWhite(g_status.bitmap))
+    {
+      finish(AC_TEST_TRACK_COMPLETE);
+    }
+    else if (line.state != LINE_TRACK_RUNNING)
+    {
+      finish(AC_TEST_FAULT);
+    }
+    else if (g_q2_probe && g_status.probe_arc_ms >= Q2_PROBE_ARC_TIMEOUT_MS)
+    {
+      finish(AC_TEST_TIMEOUT);
+    }
+    return;
+  }
+  /* 复用始终运行的1ms灰度表决，无起步盲区，也不要求全黑才停止。 */
+  if (g_status.state == AC_TEST_RUNNING && !Grayscale_IsAllWhite(g_status.bitmap))
+  {
+    g_status.line_elapsed_ms = g_status.elapsed_ms;
+    if (g_q2_probe)
+    {
+      HeadingHold_GetStatus(&g_status.heading);
+      if (g_status.heading.state != HEADING_HOLD_RUNNING)
+      {
+        finish(AC_TEST_FAULT);
+        return;
+      }
+      HeadingHold_Stop();
+      if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps))
+      {
+        finish(AC_TEST_FAULT);
+        return;
+      }
+      g_status.probe_line.base_mmps = g_status.heading.base_mmps;
+      g_status.probe_line.dv_mmps = g_status.heading.dv_mmps;
+      g_status.state = AC_TEST_TRACKING;
+      return;
+    }
+    if (!g_correct_after_line)
+    {
+      finish(AC_TEST_LINE_REACHED);
+      return;
+    }
+    if (!HeadingHold_SetRelativeTarget(g_correction_rel_deg))
+    {
+      finish(AC_TEST_FAULT);
+      return;
+    }
+    /* 不停车、不重新启动航向外环，仅切换目标角。 */
+    g_correction_start_ms = now;
+    g_status.state = AC_TEST_CORRECTING;
+    HeadingHold_GetStatus(&g_status.heading);
+    g_correction_initial_error = g_status.heading.error_01deg;
     return;
   }
   HeadingHold_GetStatus(&g_status.heading);
+  if (g_q2_probe)
+  {
+    g_status.probe_line.base_mmps = g_status.heading.base_mmps;
+    g_status.probe_line.dv_mmps = g_status.heading.dv_mmps;
+  }
   if (g_status.heading.state != HEADING_HOLD_RUNNING)
   {
     finish(AC_TEST_FAULT);
+    return;
   }
-  else if (g_status.elapsed_ms >= AC_TEST_TIMEOUT_MS)
+  if (g_status.state == AC_TEST_RUNNING)
+  {
+    if (g_status.elapsed_ms >= (g_q2_probe ? Q2_PROBE_STRAIGHT_TIMEOUT_MS : AC_TEST_TIMEOUT_MS))
+    {
+      finish(AC_TEST_TIMEOUT);
+    }
+    return;
+  }
+
+  g_status.correction_elapsed_ms = now - g_correction_start_ms;
+  if (g_status.correction_elapsed_ms >= AC_TEST_CORRECTION_TIMEOUT_MS)
   {
     finish(AC_TEST_TIMEOUT);
+    return;
+  }
+  /* 同一目标下误差的减少量就是实际转角；归一化处理±180度跨界。
+   * 方向由捕线时的新目标误差确定，反向转动不计为修正进度。 */
+  int32_t turn = g_correction_initial_error - g_status.heading.error_01deg;
+  if (turn >= 1800) { turn -= 3600; }
+  else if (turn < -1800) { turn += 3600; }
+  if (g_correction_initial_error < 0) { turn = -turn; }
+  if ((g_entry_turn_01deg == 0 ||
+       (g_correction_initial_error != 0 && turn >= g_entry_turn_01deg)) &&
+      (g_status.bitmap & AC_TEST_TRACK_ENTRY_MASK) != 0U)
+  {
+    HeadingHold_Stop();
+    if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps))
+    {
+      finish(AC_TEST_FAULT);
+      return;
+    }
+    g_status.state = AC_TEST_TRACKING;
   }
 }
 
 void AcTest_Release(void)
 {
-  if (g_status.state == AC_TEST_RUNNING)
+  if (active())
   {
     g_status.elapsed_ms = HAL_GetTick() - g_start_ms;
     g_status.state = AC_TEST_CANCELLED;

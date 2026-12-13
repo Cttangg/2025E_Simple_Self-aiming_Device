@@ -11,5 +11,6 @@
 #define CHASSIS_DV_STEP_MMPS 20        /* 每 5 ms 周期差速最大变化步长（mm/s） */
 #define CHASSIS_MILLI_PER_MMPS_X100 3428 /* target_milli = mmps * 3428 / 100 */
 #define CHASSIS_HALF_TRACK_MM 40       /* 半轮距 B / 2 = 40 mm */
+#define CHASSIS_TURN_MAX_MMPS 100      /* 原地测试允许的单轮速度上限；与前进模式分开 */
 
 #endif /* CHASSIS_CONFIG_H */

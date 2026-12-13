@@ -32,11 +32,8 @@ int32_t Chassis_Base(int32_t cruise_mmps, int32_t slow_mmps)
   return base < base_min ? base_min : base;
 }
 
-bool Chassis_Drive(int32_t base_mmps, int32_t dv_mmps)
+static bool set_wheel_targets(int32_t base_mmps, int32_t dv)
 {
-  int32_t lim = clamp_i32(base_mmps - CHASSIS_WHEEL_MIN_MMPS, 0, CHASSIS_DV_MAX_MMPS);
-  int32_t dv = clamp_i32(dv_mmps, g_dv - CHASSIS_DV_STEP_MMPS, g_dv + CHASSIS_DV_STEP_MMPS);
-  dv = clamp_i32(dv, -lim, lim);
   g_dv = dv;
 
   int32_t targets[MOTOR_COUNT];
@@ -56,6 +53,23 @@ bool Chassis_Drive(int32_t base_mmps, int32_t dv_mmps)
     }
   }
   return true;
+}
+
+bool Chassis_Drive(int32_t base_mmps, int32_t dv_mmps)
+{
+  int32_t lim = clamp_i32(base_mmps - CHASSIS_WHEEL_MIN_MMPS, 0, CHASSIS_DV_MAX_MMPS);
+  int32_t dv = clamp_i32(dv_mmps, g_dv - CHASSIS_DV_STEP_MMPS, g_dv + CHASSIS_DV_STEP_MMPS);
+  return set_wheel_targets(base_mmps, clamp_i32(dv, -lim, lim));
+}
+
+bool Chassis_TurnInPlace(int32_t dv_mmps, int32_t limit_mmps)
+{
+  if (limit_mmps < 1 || limit_mmps > CHASSIS_TURN_MAX_MMPS)
+  {
+    return false;
+  }
+  int32_t dv = clamp_i32(dv_mmps, g_dv - CHASSIS_DV_STEP_MMPS, g_dv + CHASSIS_DV_STEP_MMPS);
+  return set_wheel_targets(0, clamp_i32(dv, -limit_mmps, limit_mmps));
 }
 
 int32_t Chassis_Dv(void)

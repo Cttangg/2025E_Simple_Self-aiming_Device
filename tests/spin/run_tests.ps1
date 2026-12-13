@@ -3,7 +3,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $testBuild = Join-Path $repoRoot 'build\tests\spin'
 New-Item -ItemType Directory -Path $testBuild -Force | Out-Null
 $testExe = Join-Path $testBuild 'test_spin.exe'
-$includes = @('tests/motor/stubs','Core/Lib','Core/Lib/motor','Core/Lib/debug','Core/Lib/key','Core/Lib/grayscale','Core/Lib/imu','Core/Lib/indicator','Core/Lib/chassis','Core/Lib/line_track','Core/Lib/heading_hold','Core/Lib/ac_test','Core/Lib/display')
+$includes = @('tests/motor/stubs','Core/Lib','Core/Lib/motor','Core/Lib/debug','Core/Lib/key','Core/Lib/grayscale','Core/Lib/imu','Core/Lib/indicator','Core/Lib/chassis','Core/Lib/line_track','Core/Lib/heading_hold','Core/Lib/ac_test','Core/Lib/display','Core/Lib/task_app')
 $flags = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-DMOTOR_SPIN_TEST=1')
 foreach ($dir in $includes) { $flags += '-I'; $flags += (Join-Path $repoRoot $dir) }
 $sources = @('tests/spin/test_spin.c','Core/Lib/motor/motor.c','Core/Lib/debug/debug_serial.c','Core/Lib/chassis/chassis.c','Core/Lib/line_track/line_track.c','Core/Lib/heading_hold/heading_hold.c','Core/Lib/ac_test/ac_test.c') | ForEach-Object { Join-Path $repoRoot $_ }

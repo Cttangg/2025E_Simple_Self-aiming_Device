@@ -1,5 +1,7 @@
 #include "ac_test.h"
 #include "ac_test_config.h"
+#include "q2_probe_config.h"
+#include "chassis.h"
 #include "heading_hold.h"
 #include "line_track.h"
 #include "imu_attitude.h"
@@ -24,7 +26,10 @@ static const char *rx;
 static char tx[4096];
 static size_t tx_length;
 static bool key_pending;
+static bool uart_busy;
+static unsigned key_forwarded;
 static unsigned displayed_task;
+static int32_t startup_acceleration = 2000;
 
 uint32_t HAL_GetTick(void) { return now; }
 uint8_t Grayscale_Read(void) { return gray; }
@@ -50,10 +55,17 @@ Motor_Result Motor_SetSpeedGains(Motor_Id id, int32_t p, int32_t i)
   (void)id; (void)p; (void)i;
   return MOTOR_OK;
 }
+Motor_Result Motor_SetStartupAcceleration(int32_t value)
+{
+  if (value < 100 || value > 20000) return MOTOR_ERR_PARAM;
+  startup_acceleration = value;
+  return MOTOR_OK;
+}
 Motor_Result Motor_GetSpeedSample(Motor_Id id, Motor_SpeedSample *out)
 {
   memset(out, 0, sizeof(*out));
   out->target_milli = targets[id];
+  out->reference_milli = targets[id];
   return MOTOR_OK;
 }
 int16_t Motor_GetOutput(Motor_Id id) { (void)id; return 0; }
@@ -67,6 +79,13 @@ bool Key_ReadEvent(Key_Event *out)
   return true;
 }
 void Display_OnKeyPressed(Key_Id key) { displayed_task = (unsigned)key + 1U; }
+void TaskApp_OnKeyEvent(const Key_Event *event)
+{
+  ++key_forwarded;
+  if (event->type == KEY_EVENT_PRESSED) { Display_OnKeyPressed((Key_Id)event->key); }
+}
+void TaskApp_Release(void) {}
+void TaskApp_ManualIndicators(void) {}
 void LED_Set(bool enabled) { (void)enabled; }
 void Buzzer_Set(bool enabled) { (void)enabled; }
 Icm45686_Result Icm45686_GetLatest(Icm45686_Sample *out)
@@ -87,6 +106,7 @@ uint16_t UART_Read(UART_Port port, uint8_t *out, uint16_t capacity)
 UART_Status UART_Send(UART_Port port, const uint8_t *data, uint16_t length, uint16_t *written)
 {
   (void)port;
+  if (uart_busy) { *written = 0U; return UART_ERR_BUSY; }
   assert(tx_length + length < sizeof(tx));
   memcpy(tx + tx_length, data, length);
   tx_length += length;
@@ -114,6 +134,7 @@ static void step(uint8_t bits)
 static void reset(void)
 {
   AcTest_Release();
+  assert(AcTest_SetEntryTurnAngle(20));
   HeadingHold_Stop();
   LineTrack_Stop();
   memset(&attitude, 0, sizeof(attitude));
@@ -124,6 +145,8 @@ static void reset(void)
   targets[0] = targets[1] = 0;
   stops = 0U;
   tx_length = 0U;
+  key_pending = uart_busy = false;
+  key_forwarded = 0U;
   rx = NULL;
   DebugSerial_Init();
 }
@@ -236,11 +259,345 @@ static void test_serial_and_control_ownership(void)
   assert(targets[0] == 100);
 }
 
+static void test_imu_command(void)
+{
+  HeadingHold_Status heading;
+  reset();
+  command("ac\n");
+  command("imu 0\n");
+  assert(status().state == AC_TEST_RUNNING);
+  command("imu 360\n");
+  assert(status().state == AC_TEST_CANCELLED);
+  for (unsigned i = 0U; i < 5U; ++i) step(0U);
+  HeadingHold_GetStatus(&heading);
+  assert(heading.error_01deg == 3600 && heading.base_mmps == 0);
+  assert(targets[0] < 0 && targets[1] > 0);
+  command("stop\n");
+  for (unsigned i = 0U; i < 5U; ++i) step(0U);
+  assert(targets[0] == 0 && targets[1] == 0);
+  command("imu -360\n");
+  for (unsigned i = 0U; i < 5U; ++i) step(0U);
+  HeadingHold_GetStatus(&heading);
+  assert(heading.error_01deg == -3600 && heading.base_mmps == 0);
+  assert(targets[0] > 0 && targets[1] < 0);
+  command("stop\n");
+}
+
+static void test_startup_telemetry(void)
+{
+  reset();
+  command("accel 4000\n");
+  assert(startup_acceleration == 4000 && targets[0] == 0 && targets[1] == 0);
+  command("accel -1\n");
+  command("accel 0\n");
+  command("accel 20001\n");
+  assert(startup_acceleration == 4000);
+  command("speed 1 10284\n");
+  command("speed 2 10284\n");
+  command("scope 6\n");
+  for (unsigned i = 0U; i < 20U; ++i) step(0U);
+  DebugSerial_Task();
+  const char *line = strstr(tx, "fw:");
+  assert(line != NULL);
+  unsigned commas = 0U;
+  for (const char *p = line; *p != '\n'; ++p) commas += *p == ',';
+  assert(commas == 8U); /* 时间+两轮各四通道。 */
+  assert(strstr(line, "0.000,10.284,10.284,0") != NULL);
+  command("stop\n");
+  command("accel 2000\n");
+}
+
+static void enter_correction(void)
+{
+  attitude.yaw_deg = -27.0f; /* 从出发10度进入AC相对-37度。 */
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  step(4U);
+  step(4U);
+  assert(status().state == AC_TEST_CORRECTING);
+  assert(status().line_elapsed_ms > 0U);
+  assert(status().heading.error_01deg == 370); /* 修正目标回到出发10度，而非IMU全局0。 */
+  assert(stops == 0U && targets[0] > 0 && targets[1] > 0);
+}
+
+static void test_ac_correction(void)
+{
+  reset();
+  command("acfix 600 -37 181\n");
+  assert(targets[0] == 0 && targets[1] == 0);
+  command("acfix 600 -37 0\n");
+  assert(status().state == AC_TEST_RUNNING && status().heading.base_mmps == 600);
+  enter_correction();
+  for (unsigned i = 0U; i < 30U; ++i) step(4U);
+  assert(status().state == AC_TEST_CORRECTING && targets[0] < targets[1]);
+  assert(!AcTest_Start(600, -37));
+  for (unsigned i = 0U; i < 3U; ++i) step(0U); /* 清除PIN2表决历史后再改变姿态。 */
+  attitude.yaw_deg = 10.0f;
+  attitude.yaw_rate_dps = 100.0f;
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  assert(status().state == AC_TEST_CORRECTING); /* 航向到位不再作为退出条件。 */
+  step(8U);
+  assert(status().state == AC_TEST_CORRECTING); /* 单拍中央探头毛刺不接管。 */
+  step(0U);
+  step(0U);
+  step(8U);
+  int32_t left = targets[0], right = targets[1], dv = Chassis_Dv();
+  step(8U);
+  assert(status().state == AC_TEST_TRACKING);
+  assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv && stops == 0U);
+  HeadingHold_Status heading;
+  HeadingHold_GetStatus(&heading);
+  assert(heading.state == HEADING_HOLD_IDLE);
+  assert(!AcTest_Start(600, -37));
+  attitude.heading_continuous = false; /* 接管后不再依赖IMU航向。 */
+  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  assert(status().state == AC_TEST_TRACKING && targets[0] > 0 && targets[1] > 0);
+  LineTrack_Status line_status;
+  LineTrack_GetStatus(&line_status);
+  assert(line_status.state == LINE_TRACK_RUNNING && line_status.base_mmps == 580);
+  uint32_t correction_ms = status().correction_elapsed_ms;
+  step(0U);
+  assert(status().state == AC_TEST_TRACKING); /* 表决仍见黑，不因原始单拍全白停车。 */
+  step(0U);
+  assert(status().state == AC_TEST_TRACK_COMPLETE);
+  assert(status().correction_elapsed_ms == correction_ms);
+  assert(targets[0] == 0 && targets[1] == 0 && stops == 1U);
+  assert(status().line_elapsed_ms < status().elapsed_ms && status().correction_elapsed_ms > 0U);
+  uint32_t frozen = status().elapsed_ms;
+  for (unsigned i = 0U; i < 20U; ++i) step(0U);
+  assert(status().elapsed_ms == frozen && stops == 1U);
+  command("scope 7\n");
+  tx_length = 0U;
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  DebugSerial_Task();
+  const char *line = strstr(tx, "fw:");
+  assert(line != NULL);
+  unsigned commas = 0U;
+  for (const char *p = line; *p != '\n'; ++p) commas += *p == ',';
+  assert(commas == 9U); /* 修正遥测固定10通道。 */
+}
+
+static void test_correction_exits(void)
+{
+  reset();
+  command("acfix 600 -37 0\n");
+  enter_correction();
+  attitude.yaw_deg = -7.0f; /* 沿正向修正20度，允许PIN4接管。 */
+  for (unsigned i = 0U; i < 6U; ++i) step(4U);
+  step(16U);
+  step(16U);
+  assert(status().state == AC_TEST_TRACKING); /* PIN4单独见黑也能接管。 */
+  command("stop\n");
+  assert(status().state == AC_TEST_CANCELLED);
+  LineTrack_Status line_status;
+  LineTrack_GetStatus(&line_status);
+  assert(line_status.state == LINE_TRACK_IDLE);
+  assert(targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("acfix 600 -37 0\n");
+  enter_correction();
+  attitude.heading_continuous = false;
+  for (unsigned i = 0U; i < 6U; ++i) step(0U);
+  assert(status().state == AC_TEST_FAULT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("acfix 600 -37 0\n");
+  enter_correction();
+  now += AC_TEST_CORRECTION_TIMEOUT_MS;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("acfix 600 -37 0\n");
+  enter_correction();
+  command("stop\n");
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  assert(status().state == AC_TEST_CANCELLED && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("acfix\n");
+  assert(status().heading.base_mmps == 600);
+  assert(status().heading.error_01deg == -370); /* 默认AC目标统一为当前实测-37度。 */
+  attitude.yaw_deg = -27.0f;
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  step(1U);
+  step(1U);
+  assert(status().state == AC_TEST_CORRECTING);
+  assert(status().heading.error_01deg == 570); /* 默认修正目标为出发10度+20度。 */
+  command("stop\n");
+}
+
+static void test_key_forwarding_with_uart_backpressure(void)
+{
+  reset();
+  uart_busy = true;
+  now += 50U;
+  DebugSerial_Task(); /* 先产生一个无法发送完的遥测帧。 */
+  key_pending = true;
+  DebugSerial_Task();
+  assert(key_forwarded == 1U && tx_length == 0U); /* 控制转发不等待串口。 */
+  uart_busy = false;
+  DebugSerial_Task();
+  DebugSerial_Task();
+  assert(strstr(tx, "key id=3 pressed") != NULL);
+}
+
+static void test_middle_four_entry(void)
+{
+  for (unsigned pin = 0U; pin < 8U; ++pin)
+  {
+    reset();
+    command("acfix 600 -37 20\n");
+    attitude.yaw_deg = -27.0f;
+    for (unsigned i = 0U; i < 10U; ++i) step(0U);
+    for (unsigned i = 0U; i < 10U; ++i) step((uint8_t)(1U << pin));
+    assert(status().state == AC_TEST_CORRECTING); /* 门槛前即使中间探头见黑也不接管。 */
+    attitude.yaw_deg = -7.0f;
+    for (unsigned i = 0U; i < 6U; ++i) step((uint8_t)(1U << pin));
+    assert(status().state == (pin >= 2U && pin <= 5U ? AC_TEST_TRACKING : AC_TEST_CORRECTING));
+    assert(stops == 0U);
+  }
+}
+
+static void test_entry_angle_gate(void)
+{
+  /* 初次触线就在中央，保持中央持续见黑；无需先全白或先释放中央探头。 */
+  const struct { float start, wrong, before, boundary; int32_t target; } cases[] =
+  {
+    {170.0f, 150.0f, -171.0f, -170.0f, 60},
+    {-170.0f, -150.0f, 171.0f, 170.0f, -60},
+    {0.0f, -20.0f, 19.0f, 20.0f, 170},
+    {0.0f, 20.0f, -19.0f, -20.0f, -170}
+  };
+  for (unsigned n = 0U; n < sizeof(cases) / sizeof(cases[0]); ++n)
+  {
+    reset();
+    attitude.yaw_deg = cases[n].start;
+    assert(AcTest_StartWithCorrection(600, 0, cases[n].target));
+    step(8U);
+    step(8U);
+    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    assert(status().state == AC_TEST_CORRECTING); /* 尚未转动，不得跳过修正。 */
+    attitude.yaw_deg = cases[n].wrong;
+    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    assert(status().state == AC_TEST_CORRECTING); /* 反方向20度不算进度。 */
+    attitude.yaw_deg = cases[n].before;
+    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    assert(status().state == AC_TEST_CORRECTING); /* 正方向19度未达到门槛。 */
+    attitude.yaw_deg = cases[n].boundary;
+    for (unsigned i = 0U; i < 6U; ++i) step(8U);
+    assert(status().state == AC_TEST_TRACKING && stops == 0U);
+  }
+
+  reset();
+  command("acgate 30\n");
+  command("acgate -1\n");
+  command("acgate 91\n");
+  command("acfix 600 -37 0\n");
+  enter_correction();
+  attitude.yaw_deg = -2.0f; /* 已转25度，但门槛为30度。 */
+  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  assert(status().state == AC_TEST_CORRECTING);
+  command("acgate 0\n"); /* 运动中拒绝修改。 */
+  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  assert(status().state == AC_TEST_CORRECTING);
+  attitude.yaw_deg = 3.0f;
+  for (unsigned i = 0U; i < 6U; ++i) step(8U);
+  assert(status().state == AC_TEST_TRACKING);
+
+  reset();
+  command("acgate 0\n"); /* 显式关闭门槛，用于对照旧版行为。 */
+  command("acfix 600 -37 0\n");
+  step(16U);
+  step(16U);
+  step(16U);
+  assert(status().state == AC_TEST_TRACKING);
+}
+
+static void test_q2_direct_probe(void)
+{
+  reset();
+  command("acgate 90\n"); /* Q3门槛不能影响相切入弧测试。 */
+  command("q2test\n");
+  assert(status().state == AC_TEST_RUNNING && status().heading.error_01deg == 0);
+  assert(targets[0] == 20568 && targets[1] == 20568);
+  step(1U);
+  assert(status().state == AC_TEST_RUNNING); /* 仍使用灰度3拍多数表决。 */
+  int32_t left = targets[0], right = targets[1], dv = Chassis_Dv();
+  step(1U);
+  assert(status().state == AC_TEST_TRACKING && status().correction_elapsed_ms == 0U);
+  assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv && stops == 0U);
+  attitude.yaw_deg = -160.0f; /* 初始10度，累计右转170度。 */
+  attitude.yaw_rate_dps = -90.0f;
+  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  assert(status().probe_yaw_01deg == -1700);
+  assert(status().probe_exit_error_01deg == -100 && status().probe_rate_01dps == -900);
+  step(8U); /* AcTest在LineTrack之前执行，下一轮读取已完成控制拍的快照。 */
+  assert(status().probe_line.base_mmps == 580);
+  attitude.yaw_deg = 179.0f; /* 继续顺时针越过-180，累计右转191度。 */
+  step(8U);
+  assert(status().probe_yaw_01deg == -1910 && status().probe_exit_error_01deg == 110);
+  step(0U);
+  assert(status().state == AC_TEST_TRACKING);
+  step(0U);
+  assert(status().state == AC_TEST_TRACK_COMPLETE && targets[0] == 0 && targets[1] == 0);
+  assert(stops == 1U && status().probe_arc_ms > 0U);
+  uint32_t end = status().elapsed_ms;
+  attitude.yaw_deg = 100.0f;
+  for (unsigned i = 0U; i < 20U; ++i) step(0U);
+  assert(status().elapsed_ms == end && status().probe_yaw_01deg == -1910);
+  command("scope 8\n");
+  tx_length = 0U;
+  for (unsigned i = 0U; i < 10U; ++i) step(0U);
+  DebugSerial_Task();
+  const char *line = strstr(tx, "fw:");
+  assert(line != NULL);
+  unsigned commas = 0U;
+  for (const char *p = line; *p != '\n'; ++p) commas += *p == ',';
+  assert(commas == 11U); /* 板上时间及11个观测字段。 */
+}
+
+static void test_q2_probe_exits(void)
+{
+  reset();
+  gray = 1U;
+  command("q2test\n");
+  assert(targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("q2test\n");
+  now += Q2_PROBE_STRAIGHT_TIMEOUT_MS;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("q2test\n");
+  step(1U);
+  step(1U);
+  now += Q2_PROBE_ARC_TIMEOUT_MS;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("q2test\n");
+  step(1U);
+  step(1U);
+  attitude.heading_continuous = false;
+  AcTest_Task();
+  assert(status().state == AC_TEST_FAULT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("q2test\n");
+  command("stop\n");
+  assert(status().state == AC_TEST_CANCELLED && targets[0] == 0 && targets[1] == 0);
+}
+
 int main(void)
 {
   test_start_and_capture();
   test_timeout_fault_and_wrap();
   test_serial_and_control_ownership();
+  test_imu_command();
+  test_startup_telemetry();
+  test_ac_correction();
+  test_correction_exits();
+  test_entry_angle_gate();
+  test_middle_four_entry();
+  test_key_forwarding_with_uart_backpressure();
+  test_q2_direct_probe();
+  test_q2_probe_exits();
   puts("AC capture and serial integration tests passed");
   return 0;
 }

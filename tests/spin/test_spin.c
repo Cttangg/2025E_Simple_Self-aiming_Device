@@ -37,6 +37,9 @@ uint8_t Grayscale_Read(void) { return 0; }
 Icm45686_Result Icm45686_GetLatest(Icm45686_Sample *s) { (void)s; return ICM45686_NO_DATA; }
 bool ImuAttitude_GetLatest(ImuAttitude_Sample *s) { (void)s; return false; }
 void Display_OnKeyPressed(Key_Id key) { (void)key; }
+void TaskApp_OnKeyEvent(const Key_Event *event) { (void)event; }
+void TaskApp_Release(void) {}
+void TaskApp_ManualIndicators(void) {}
 void LED_Set(bool v) { (void)v; }
 void Buzzer_Set(bool v) { (void)v; }
 uint16_t UART_Read(UART_Port p, uint8_t *data, uint16_t cap)
@@ -131,6 +134,7 @@ int main(int argc, char **argv)
   assert(Motor_GetOutput(MOTOR_1)>0 && Motor_GetOutput(MOTOR_2)<0);
   assert(MotorSpin_Start(0,-1000,300)==MOTOR_ERR_BUSY);
   assert(Motor_SetSpeedGains(MOTOR_1,0,0)==MOTOR_ERR_BUSY);
+  assert(Motor_SetStartupAcceleration(4000)==MOTOR_ERR_BUSY);
   ready();
   assert(info().reason==MOTOR_SPIN_COMPLETE && info().count==256);
   assert(MotorSpin_BeginRead()==MOTOR_OK);

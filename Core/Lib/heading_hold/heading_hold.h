@@ -12,12 +12,14 @@ typedef enum
 {
   HEADING_HOLD_IDLE = 0,
   HEADING_HOLD_RUNNING,
-  HEADING_HOLD_FAULT
+  HEADING_HOLD_FAULT,
+  HEADING_HOLD_DONE,
+  HEADING_HOLD_TIMEOUT
 } HeadingHold_State;
 
 typedef struct
 {
-  int16_t error_01deg;  /* 运行态为航向误差，空闲态为当前航向角；单位 0.1° */
+  int16_t error_01deg;  /* 运行态为误差，定角测试为剩余转角，空闲态为当前角；单位0.1° */
   int16_t rate_01dps;   /* 当前偏航角速度，单位 0.1 °/s，逆时针为正 */
   int16_t dv_mmps;      /* 当前差速输出，单位 mm/s，左轮加、右轮减 */
   int16_t base_mmps;    /* 当前降速后基准车速，单位 mm/s */
@@ -26,6 +28,12 @@ typedef struct
 
 /* 前台启动陀螺仪航向闭环（无限时，需先完成上电 2 s 静止校准）；rel_deg 范围 -180..180。 */
 bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg);
+/* 前进行驶中只切换目标，角度相对本次Start时的方向，不相对切换瞬间。
+ * 保留原巡航速度、速度PI和差速进度；不重新启动或清零IMU。 */
+bool HeadingHold_SetRelativeTarget(int32_t rel_deg);
+/* 按现有IMU累计相对转角原地旋转，正数逆时针，负数顺时针。
+ * angle_deg为非零整数，范围-1080..1080，达到目标后停止；不修改IMU算法。 */
+bool HeadingHold_StartTurn(int32_t angle_deg);
 
 /* 仅释放航向外环控制权，不主动修改电机输出。 */
 void HeadingHold_Stop(void);

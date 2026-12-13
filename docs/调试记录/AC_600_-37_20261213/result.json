@@ -1,0 +1,17 @@
+{
+  "command": "ac 600 -37",
+  "motion_commands": 1,
+  "capture_elapsed_ms": 2260,
+  "terminal_state": 2,
+  "gray": "00000100",
+  "error_deg": -0.2,
+  "base_mmps": 598,
+  "dv_mmps": 1,
+  "receive_interruption_observed": false,
+  "final_pwm": [
+    0,
+    0
+  ],
+  "software_or_firmware_changed": false,
+  "start_heading_frame": "fw:395477,-1052,0,0,0,0"
+}

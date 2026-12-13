@@ -4,7 +4,7 @@ $acBuild = Join-Path $acRoot 'build\tests\ac_test'
 New-Item -ItemType Directory -Force -Path $acBuild | Out-Null
 $acExe = Join-Path $acBuild 'test_ac_test.exe'
 $acFlags = @('-std=c11', '-O2', '-Wall', '-Wextra', '-Werror')
-foreach ($acDir in @('tests/line_track/stubs','Core/Lib','Core/Lib/ac_test','Core/Lib/chassis','Core/Lib/heading_hold','Core/Lib/line_track','Core/Lib/imu','Core/Lib/motor','Core/Lib/grayscale','Core/Lib/debug','Core/Lib/display','Core/Lib/key','Core/Lib/indicator')) {
+foreach ($acDir in @('tests/line_track/stubs','Core/Lib','Core/Lib/ac_test','Core/Lib/chassis','Core/Lib/heading_hold','Core/Lib/line_track','Core/Lib/imu','Core/Lib/motor','Core/Lib/grayscale','Core/Lib/debug','Core/Lib/display','Core/Lib/task_app','Core/Lib/key','Core/Lib/indicator')) {
   $acFlags += '-I'
   $acFlags += (Join-Path $acRoot $acDir)
 }
