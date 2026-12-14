@@ -9,11 +9,11 @@
 ## 模块与接口
 
 - `Core/Src`、`Core/Inc`：CubeMX初始化与中断入口。
-- `Core/Lib`：uart、debug、motor、grayscale、key、indicator、oled、imu、can_bus。`*_port`封装硬件，`*_config`管理参数。
+- `Core/Lib`：uart、debug、motor、grayscale、key、indicator、oled、imu、can_bus、chassis、line_track、heading_hold、ac_test、task_app、display。`*_port`封装硬件，`*_config`管理参数。
 - `Drivers`及`imu/vendor`：保留厂商代码；新源码和包含路径注册在根CMakeLists.txt。
 - `docs`记录接口、外设和开发计划；`tests`为主机桩测试；`build`忽略提交。
 
-基础外设功能已由用户确认正常，PI已实现并完成悬空初调，带载待复测；CAN暂停且启动不调用MX_CAN_Init。TIM1每0.5 ms采样、每1 ms推进PI和换向；主循环仅处理调试、UART、OLED、启动提示页及灰度循迹、航向外环。禁止重新添加Motor_Task或第二套编码器消费状态。里程使用原始计数，速度使用2 ms滑动平均，显示使用20 ms分段均值。
+基础外设功能已由用户确认正常，PI已实现并完成悬空初调，带载待复测；CAN暂停且启动不调用MX_CAN_Init。TIM1每0.5 ms采样、每1 ms推进PI和换向；主循环推进姿态、题目任务、分段调试、循迹与航向外环、接管记录、串口和显示。禁止重新添加Motor_Task或第二套编码器消费状态。里程使用原始计数，速度使用2 ms滑动平均，显示使用20 ms分段均值。
 
 完整绑定见[外设列表](docs/外设列表与绑定关系.md)，单位与命令见[接口手册](docs/驱动接口与调试命令.md)。不要推定车辆左右对应、正方向或机械尺寸；开发前核对最新初始化、MSP和中断代码。
 
@@ -39,7 +39,7 @@ Debug默认-O2 -g3，Release为-Os -g0，使用同名预设构建；产物位于
 
 ## 提交与后续开发
 
-提交使用feat:、fix:、refactor:、docs:、chore:加中文说明，排除构建产物。评审说明目的、影响及验证结果。下一阶段按[开发计划](docs/开发计划与验证记录.md)先复测带载响应与PI，再接入上层运动与循迹；不得把待开发目录或参数初值写为已完成结果。
+提交使用feat:、fix:、refactor:、docs:、chore:加中文说明，排除构建产物。评审说明目的、影响及验证结果。下一阶段依照[开发计划](docs/开发计划与验证记录.md)分前轮版本复测带载转向与四圈稳定性，参数见[版本对照](docs/版本对照与路线诊断.md)；不得把待开发目录或参数初值写为已完成结果。
 
 ## 实机调试连接约束
 
