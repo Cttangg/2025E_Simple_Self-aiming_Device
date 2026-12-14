@@ -6,7 +6,7 @@
 
 已核对 CubeMX 重新生成结果：I2C1 为 400 kHz、7 位寻址、占空比 2；PB6=SCL、PB7=SDA，均为复用开漏。`I2C1_EV_IRQn`、`I2C1_ER_IRQn` 优先级均为 2/0，处理函数分别调用 `HAL_I2C_EV_IRQHandler(&hi2c1)`、`HAL_I2C_ER_IRQHandler(&hi2c1)`。CubeMX 将 `.ioc` 速率字段规范化为 `I2C_Fast`，生成的 C 配置正确。
 
-USART1 DMA、中断及 `UART_Task()`、IMU 初始化与 5 ms SysTick 采样接入均保留。TIM1优先级0，串口优先级1，I2C优先级2；电机控制和串口可抢占I2C，I2C可抢占优先级15的IMU/SysTick。实际中断耗时和互相影响仍需板上检查。
+USART1 DMA、中断及 `UART_Task()`、IMU 初始化与 2 ms SysTick 采样接入均保留。TIM1优先级0，串口优先级1，I2C优先级2；电机控制和串口可抢占I2C，I2C可抢占优先级15的IMU/SysTick。实际中断耗时和互相影响仍需板上检查。
 
 ## TI 与 STM32 的异同
 
@@ -16,7 +16,7 @@ USART1 DMA、中断及 `UART_Task()`、IMU 初始化与 5 ms SysTick 采样接�
 |---|---|---|
 | 接线 | TI I2C1，PB2 SCL、PB3 SDA | STM32 I2C1，PB6 SCL、PB7 SDA |
 | 速率 | 400 kHz | 原 100 kHz，已生成 400 kHz |
-| 默认屏幕配置 | SSD1306 兼容、128×64、7 位地址 0x3C | 沿用该默认配置，实际模块尚未板上确认 |
+| 默认屏幕配置 | SSD1306 兼容、128×64、7 位地址 0x3C | 沿用该默认配置，用户已确认板上显示正常 |
 | 地址传参 | DriverLib 直接接收 0x3C | HAL 接口接收 `0x3C << 1`，即 0x78 |
 | 线上协议 | START、地址、0x00/0x40 控制字节、命令/数据、STOP | 相同，控制字节显式放在发送帧首字节 |
 | 字节传输 | 软件循环维护 FIFO、轮询 TX_DONE/NACK | `HAL_I2C_Master_Transmit_IT`，EV/ER IRQ 推进 |

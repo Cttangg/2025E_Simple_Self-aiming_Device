@@ -1,6 +1,6 @@
 # AC入线自动采集
 
-脚本：`tools/ac_capture.py`。使用现有固件和蓝牙COM19，不烧录、不改变控制算法。默认发送`acgate 20`及`acfix 600 -37 20`，每轮只启动一次，自动记录到停机。需要Python 3及pyserial：
+脚本：`tools/ac_capture.py`。使用现有固件和蓝牙COM19，不烧录、不改变控制算法。万向轮版默认发送 `acgate 5` 和 `acfix 600 -37 35`，每轮只启动一次，自动记录到停机。需要Python 3及pyserial：
 
 ```powershell
 python -m pip install pyserial
@@ -24,7 +24,7 @@ python tools/ac_capture.py --gate 15 --runs 3 --label "15度对照"
 python tools/ac_capture.py --gate 20 --line-scope --label "接管后的循迹输出"
 ```
 
-`--speed`默认600mm/s，`--angle`默认-37度，`--correction`默认+20度。`--gate`是捕线后允许接管的转角门槛，不是修正目标角。初期固定20度收集不同摆放的数据，先不根据触线位置自动改变门槛。
+`--speed`默认600mm/s，`--angle`默认-37度，`--correction`默认+35度。`--gate`是捕线后允许接管的转角门槛，不是修正目标角。如要对照牛眼轮参数，显式传入 `--gate 20 --correction 20`。
 
 ## 保存内容
 
@@ -42,7 +42,7 @@ python tools/ac_capture.py --gate 20 --line-scope --label "接管后的循迹输
 
 ## 判断门槛是否错过窗口
 
-检查修正阶段中央见黑窗口是否在20度门槛前结束，门槛后是否再次出现中央见黑，以及是否进入状态8。如果只在门槛前见中央、之后一直无法接管并超时，是门槛可能错过窗口的证据；如果已接管后很快全白，应另查接管位姿和循迹响应。
+检查修正阶段中央见黑窗口是否在本轮门槛前结束，门槛后是否再次出现中央见黑，以及是否进入状态8。如果只在门槛前见中央、之后一直无法接管并超时，是门槛可能错过窗口的证据；如果已接管后很快全白，应另查接管位姿和循迹响应。
 
 现有遥测约10ms一帧，没有首次触线的独立位图快照或精确门槛事件。报告中的首次触线PIN实际为“首次观测值”，同时列出距固件捕线时刻的延迟；`entry_group_usable=false`表示缺少及时修正样本，不能据其分入初始PIN组。门槛估算以首个修正误差为参考，不能声称达到1ms精度。触线位置也不等于入射角，需配合人工摆放标注和现场观察。
 
@@ -55,4 +55,4 @@ python tools/ac_capture.py --replay build/ac_probe/20261213_204005_acfix_gate20/
 python tests/ac_test/test_ac_capture.py
 ```
 
-旧记录门槛不同则通过`--gate`指定实际使用值。固件没有参数回执，报告保存的是发送的门槛请求值；请确认板上运行的是支持`acgate`的新固件。
+缺少门槛字段的旧记录回放按 20° 处理，实际门槛不同则通过`--gate`指定实际使用值。固件没有参数回执，报告保存的是发送的门槛请求值；请确认板上运行的是支持`acgate`的新固件。
