@@ -17,6 +17,13 @@ typedef enum
   LINE_TRACK_FAULT
 } LineTrack_State;
 
+typedef enum
+{
+  LINE_ENTRY_FREE,
+  LINE_ENTRY_LEFT,
+  LINE_ENTRY_RIGHT
+} LineTrack_Entry;
+
 typedef struct
 {
   int16_t error_01mm;  /* 当前横向位置误差，单位 0.1 mm，右偏为正 */
@@ -30,7 +37,7 @@ typedef struct
 bool LineTrack_Start(int32_t cruise_mmps);
 /* 前台连续接管：调用者先释放原外环，保留当前电机目标及差速，不重新启用PI。
  * initial_base_mmps为交接时基速，首次5ms控制拍后按循迹误差调整。 */
-bool LineTrack_TakeOver(int32_t cruise_mmps, int32_t initial_base_mmps);
+bool LineTrack_TakeOver(int32_t cruise_mmps, int32_t initial_base_mmps, LineTrack_Entry entry);
 
 /* 仅释放外环控制权，不主动修改电机输出。 */
 void LineTrack_Stop(void);
@@ -46,6 +53,19 @@ void LineTrack_Task(void);
 
 /* 读取最新状态快照（空闲态也可用于 scope 3 实时观测位图与误差）。 */
 void LineTrack_GetStatus(LineTrack_Status *out);
+
+/* Q3/Q4出弧诊断。第20号样本为路线实际读到的全白帧，后续采样跨控制器切换。 */
+#define GRAY_LOG_PRE 20U
+#define GRAY_LOG_SIZE 100U
+#define GRAY_LOG_WINDOWS 8U
+typedef struct
+{
+  uint8_t raw, voted;
+} GraySample;
+void LineTrack_ResetLog(void);
+void LineTrack_GetArcStatus(LineTrack_Status *out);
+uint8_t LineTrack_WindowCount(void);
+const volatile GraySample *LineTrack_Window(uint8_t index);
 
 #ifdef __cplusplus
 }

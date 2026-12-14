@@ -1,6 +1,7 @@
 #include "task_app.h"
 #include "task_app_config.h"
 #include "questions.h"
+#include "questions_config.h"
 #include "ac_test.h"
 #include "chassis.h"
 #include "display.h"
@@ -17,9 +18,11 @@ enum { SIGNAL_NONE, SIGNAL_SELECT, SIGNAL_NODE, SIGNAL_START,
 static TaskApp_Status g_status;
 static uint8_t g_held, g_signal;
 static uint32_t g_state_ms, g_signal_ms;
+static uint32_t g_lap_start_ms;
 
 static void question_stop(void)
 {
+  g_status.elapsed_ms = HAL_GetTick() - g_state_ms;
   switch (g_status.question)
   {
     case 1: Question1_Stop(); break;
@@ -94,8 +97,8 @@ static bool imu_ready(void)
 
 static void fault(TaskApp_Error error)
 {
-  stop_motion();
   g_status.error = (uint8_t)error;
+  stop_motion();
   g_status.state = TASK_APP_FAULT;
   Display_SetState(error == TASK_APP_ERROR_TIMEOUT ? DISPLAY_TIMEOUT : DISPLAY_FAULT);
   signal_play(SIGNAL_FAULT);
@@ -108,6 +111,41 @@ void TaskApp_Init(void)
   signal_clear();
   Display_SetTask(0U);
   ready();
+}
+
+static void begin_start(uint8_t laps)
+{
+  stop_motion();
+  g_status.target_laps = laps;
+  g_status.elapsed_ms = 0U;
+  g_status.completed_laps = 0U;
+  g_status.last_lap_ms = 0U;
+  if (!imu_ready()) { fault(TASK_APP_ERROR_IMU); return; }
+  g_status.error = TASK_APP_ERROR_NONE;
+  g_status.state = TASK_APP_STARTING;
+  g_state_ms = HAL_GetTick();
+  Display_SetState(DISPLAY_START);
+  signal_play(SIGNAL_START);
+}
+
+bool TaskApp_StartQ4(int32_t laps)
+{
+  if (laps < 1 || laps > QUESTION4_MAX_LAPS ||
+      (g_status.state != TASK_APP_IDLE && g_status.state != TASK_APP_READY))
+  {
+    return false;
+  }
+  g_status.question = 4U;
+  Display_SetTask(4U);
+  begin_start((uint8_t)laps);
+  return g_status.state == TASK_APP_STARTING;
+}
+
+bool TaskApp_LapReached(uint32_t now)
+{
+  g_status.last_lap_ms = now - g_lap_start_ms;
+  g_lap_start_ms = now;
+  return ++g_status.completed_laps >= g_status.target_laps;
 }
 
 void TaskApp_OnKeyEvent(const Key_Event *event)
@@ -134,19 +172,16 @@ void TaskApp_OnKeyEvent(const Key_Event *event)
     stop_motion();
     signal_clear();
     g_status.question = question;
+    g_status.elapsed_ms = 0U;
+    g_status.target_laps = g_status.completed_laps = 0U;
+    g_status.last_lap_ms = 0U;
     g_status.error = TASK_APP_ERROR_NONE;
     Display_SetTask(question);
     ready();
     signal_play(SIGNAL_SELECT);
     return;
   }
-  stop_motion();
-  if (!imu_ready()) { fault(TASK_APP_ERROR_IMU); return; }
-  g_status.error = TASK_APP_ERROR_NONE;
-  g_status.state = TASK_APP_STARTING;
-  g_state_ms = HAL_GetTick();
-  Display_SetState(DISPLAY_START);
-  signal_play(SIGNAL_START);
+  begin_start(question == 4U ? QUESTION4_DEFAULT_LAPS : 1U);
 }
 
 void TaskApp_Task(void)
@@ -159,6 +194,7 @@ void TaskApp_Task(void)
     bool accepted = false;
     g_status.state = TASK_APP_RUNNING;
     Display_SetState(DISPLAY_RUN);
+    g_state_ms = g_lap_start_ms = HAL_GetTick();
     switch (g_status.question)
     {
       case 1: accepted = Question1_Start(); break;
@@ -227,5 +263,7 @@ void TaskApp_ManualIndicators(void)
 
 void TaskApp_GetStatus(TaskApp_Status *out)
 {
-  if (out != NULL) { *out = g_status; }
+  if (out == NULL) { return; }
+  *out = g_status;
+  if (g_status.state == TASK_APP_RUNNING) { out->elapsed_ms = HAL_GetTick() - g_state_ms; }
 }

@@ -1,4 +1,5 @@
 #include "display.h"
+#include "task_app.h"
 #include "oled.h"
 #include "icm45686.h"
 #include "imu_attitude.h"
@@ -11,6 +12,22 @@ static const char g_path_names[][3] = {"--", "AB", "AC", "BC", "CB", "CD", "BD",
 static uint8_t g_imu, g_state, g_path, g_task, g_key;
 static bool g_dirty, g_polled;
 static uint32_t g_last_poll_ms;
+static uint32_t g_last_timer_ms;
+
+/* 固定七列，含前导空格，覆盖上一帧的高位数字。 */
+static void format_timer(char text[8], uint32_t ms)
+{
+  uint32_t cs = ms / 10U;
+  if (cs > 99999U) { cs = 99999U; }
+  text[0] = cs >= 10000U ? (char)('0' + cs / 10000U) : ' ';
+  text[1] = cs >= 1000U ? (char)('0' + cs / 1000U % 10U) : ' ';
+  text[2] = (char)('0' + cs / 100U % 10U);
+  text[3] = '.';
+  text[4] = (char)('0' + cs / 10U % 10U);
+  text[5] = (char)('0' + cs % 10U);
+  text[6] = 's';
+  text[7] = '\0';
+}
 
 static void put_text(char line[17], const char *text)
 {
@@ -92,8 +109,20 @@ void Display_Task(void)
     g_dirty = true;
     return;
   }
-  if (!g_dirty || OLED_IsBusy())
+  bool timer_due = g_state == DISPLAY_RUN && (uint32_t)(now - g_last_timer_ms) >= 100U;
+  if ((!g_dirty && !timer_due) || OLED_IsBusy())
   {
+    return;
+  }
+
+  TaskApp_Status task;
+  TaskApp_GetStatus(&task);
+  char timer[8];
+  format_timer(timer, task.elapsed_ms);
+  if (!g_dirty)
+  {
+    /* 只有时间变化时，更新第三行第10～16列。忙时保留刷新请求。 */
+    if (OLED_ShowString(3U, 10U, timer, 2U) == OLED_OK) { g_last_timer_ms = now; }
     return;
   }
 
@@ -104,13 +133,22 @@ void Display_Task(void)
   memcpy(&lines[1][7], g_state_names[g_state], strlen(g_state_names[g_state]));
   put_text(lines[2], "PATH: ");
   memcpy(&lines[2][6], g_path_names[g_path], 2U);
+  memcpy(&lines[2][9], timer, 7U);
   put_text(lines[3], "TASK: -- KEY:--");
   if (g_task != 0U)
   {
     lines[3][6] = 'H';
     lines[3][7] = (char)('0' + g_task);
   }
-  if (g_key != 0U)
+  if (g_task == 4U && task.target_laps != 0U)
+  {
+    uint8_t lap = task.completed_laps;
+    if (g_state == DISPLAY_RUN && lap < task.target_laps) { ++lap; }
+    memcpy(&lines[3][9], "LAP:0/0", 7U);
+    lines[3][13] = (char)('0' + lap);
+    lines[3][15] = (char)('0' + task.target_laps);
+  }
+  else if (g_key != 0U)
   {
     lines[3][13] = 'K';
     lines[3][14] = (char)('0' + g_key);
@@ -119,5 +157,6 @@ void Display_Task(void)
   if (OLED_ShowFourLines(lines[0], lines[1], lines[2], lines[3]) == OLED_OK)
   {
     g_dirty = false;
+    g_last_timer_ms = now;
   }
 }

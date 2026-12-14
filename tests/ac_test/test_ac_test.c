@@ -14,6 +14,7 @@
 #include "indicator.h"
 #include "display.h"
 #include "task_app.h"
+#include "questions.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,18 @@ static unsigned key_forwarded;
 static unsigned displayed_task;
 static int32_t startup_acceleration = 2000;
 static TaskApp_Status task_status;
+const TrackTrace *Question_TraceAt(uint8_t w, uint8_t i)
+{
+  static const TrackTrace t = {244, 1, -35, -38, 221, -140, 460, 325, 595};
+  return w < 2U && !i ? &t : NULL;
+}
+const RouteEvent *Question_LogAt(uint8_t index)
+{
+  static const RouteEvent event = {.phase=3, .board_ms=1000, .duration_ms=500,
+    .yaw_01deg=1560, .rate_01dps=800, .error_01deg=9999, .dv_mmps=-60,
+    .base_mmps=540, .last_black=4};
+  return index < 24U ? &event : NULL;
+}
 static unsigned driver_calls;
 
 uint32_t HAL_GetTick(void) { return now; }
@@ -90,6 +103,8 @@ void TaskApp_OnKeyEvent(const Key_Event *event)
   if (event->type == KEY_EVENT_PRESSED) { Display_OnKeyPressed((Key_Id)event->key); }
 }
 void TaskApp_Release(void) {}
+static int32_t requested_laps;
+bool TaskApp_StartQ4(int32_t laps) { requested_laps = laps; return true; }
 void TaskApp_GetStatus(TaskApp_Status *out) { *out = task_status; }
 void TaskApp_ManualIndicators(void) { ++driver_calls; }
 void LED_Set(bool enabled) { (void)enabled; ++driver_calls; }
@@ -787,8 +802,85 @@ static void test_bd_uses_ac_exit_for_each_middle_pin(void)
   }
 }
 
+static void test_gray_windows(void)
+{
+  reset();
+  LineTrack_ResetLog();
+  LineTrack_Status line;
+  assert(LineTrack_Start(600));
+  for (unsigned i = 0; i < 30; ++i) step(0x30);
+  step(0);
+  LineTrack_GetArcStatus(&line);
+  assert(LineTrack_WindowCount() == 0);
+  step(0);
+  LineTrack_GetArcStatus(&line);
+  LineTrack_Stop();
+  assert(LineTrack_WindowCount() == 1 && !LineTrack_Window(0));
+  step(0);
+  for (unsigned i = 0; i < 25; ++i) step(0x30);
+  /* 第二个窗口和第一个重叠，三个不同探头也可能表决出全白。 */
+  assert(LineTrack_Start(600));
+  step(4);
+  step(8);
+  step(16);
+  LineTrack_GetArcStatus(&line);
+  LineTrack_Stop();
+  assert(LineTrack_WindowCount() == 2);
+  for (unsigned i = 0; i < 80; ++i) step(16);
+  assert(LineTrack_Window(0)[99].raw == 16);
+  assert(LineTrack_Window(1)[20].raw == 16 && !LineTrack_Window(1)[20].voted);
+  command("qgray\n");
+  DebugSerial_Task();
+  DebugSerial_Task();
+  assert(strstr(tx, "fw:43,1,1,3,500,1560,3,3,00110000,00110000,1\n"));
+  assert(strstr(tx, "fw:43,2,1,6,500,1560,0,1,00001000,00010000,0\n"));
+  assert(strstr(tx, "fw:45,2\n"));
+  tx_length = 0;
+  command("qgray 1\n");
+  for (unsigned i = 0; i < 100; ++i) DebugSerial_Task();
+  assert(strstr(tx, "fw:44,1,-20,00110000,00110000\n"));
+  assert(strstr(tx, "fw:44,1,0,00000000,00000000\n"));
+  assert(strstr(tx, "fw:44,1,79,00010000,00010000\nfw:45,2\n"));
+  LineTrack_ResetLog();
+  assert(!LineTrack_Window(0));
+}
+
 int main(void)
 {
+  test_gray_windows();
+  reset();
+  command("qtrace 2\n");
+  DebugSerial_Task();
+  assert(strstr(tx, "fw:46,2,244,00000001,-35,-38,221,-140,460,325,595\nfw:47,1\n"));
+  tx_length = 0U;
+  command("qtrace\n");
+  DebugSerial_Task();
+  DebugSerial_Task();
+  assert(strstr(tx, "fw:46,1,244,") && strstr(tx, "fw:46,2,244,") && strstr(tx, "fw:47,2\n"));
+  tx_length = 0U;
+  command("qtrace 8\n");
+  assert(strstr(tx, "fw:47,0\n"));
+  reset();
+  uart_busy = true;
+  command("qlog\n");
+  assert(tx_length == 0U);
+  uart_busy = false;
+  for (unsigned i = 0; i < 26U; ++i) DebugSerial_Task();
+  assert(strstr(tx, "fw:41,24,4,3,0,1000,500,1560,800,9999,-60,540,00000000,00000100\nfw:42,24\n"));
+  tx_length = 0U;
+  command("qlog\n");
+  assert(strstr(tx, "fw:41,1,1,"));
+  reset();
+  command("q4 3\n");
+  assert(requested_laps == 3);
+  task_status.state = TASK_APP_RUNNING;
+  task_status.target_laps = 3;
+  task_status.completed_laps = 1;
+  task_status.last_lap_ms = 9124;
+  command("scope 9\n");
+  now += 10U;
+  DebugSerial_Task();
+  assert(strstr(tx, ",3,3,1,9124,100,") != NULL);
   test_start_and_capture();
   test_timeout_fault_and_wrap();
   test_serial_and_control_ownership();

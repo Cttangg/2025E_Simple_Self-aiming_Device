@@ -6,6 +6,9 @@
  * 线性化模型：s^2 + (2*Kp*L/B)*s + 2*Kp*v/B，长前视自带阻尼，故默认 Kd = 0。
  */
 #define LINE_TRACK_PERIOD_MS 5U
+#define LINE_TRACK_ENTRY_GUARD_MS 300U  /* 修正接管后暂禁反向差速，0关闭 */
+#define LINE_TRACK_ENTRY_MIN_MS 150U    /* 方向限制初期保持弧段转向 */
+#define LINE_TRACK_ENTRY_MIN_DV_MMPS 40 /* 最小差速幅值，设为0仅限制方向 */
 #define LINE_TRACK_PITCH_01MM 100        /* 灯珠间距 10 mm（单位 0.1 mm） */
 #define LINE_TRACK_WIDE_COUNT 5U         /* 连续亮灯 >= 5 视为过宽/交叉 */
 #define LINE_TRACK_EDGE_01MM 200         /* 丢线前 |e| >= 20 mm 视为侧边偏出 */

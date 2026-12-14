@@ -127,6 +127,7 @@ static void test_node_and_complete(void)
 {
   reset();
   start_question(KEY_ID_1);
+  assert(status().elapsed_ms == 0U);
   unsigned before_stop = motor_stops;
   TaskApp_NodeReached();
   assert(led && buzzer);
@@ -134,6 +135,7 @@ static void test_node_and_complete(void)
   assert(ticks[0] > 0U && motor_stops == before_stop);
   TaskApp_Complete();
   assert(status().state == TASK_APP_COMPLETING && screen == DISPLAY_DONE);
+  assert(status().elapsed_ms == 50U);
   assert(motor_stops == before_stop + 1U && stops[0] == 1U);
   assert(led && buzzer);
   unsigned before_ticks = ticks[0];
@@ -145,6 +147,9 @@ static void test_node_and_complete(void)
   step(1U);
   assert(!led && !buzzer && status().state == TASK_APP_READY);
   assert(screen == DISPLAY_READY && selected == 1U);
+  assert(status().elapsed_ms == 50U);
+  click(KEY_ID_2);
+  assert(status().elapsed_ms == 0U);
 }
 
 static void test_cancel_and_takeover(void)

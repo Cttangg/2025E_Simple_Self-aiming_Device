@@ -165,7 +165,7 @@ void AcTest_Task(void)
       if (!Grayscale_IsAllWhite(line.bitmap))
       {
         HeadingHold_Stop();
-        if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps))
+        if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps, LINE_ENTRY_FREE))
         {
           finish(AC_TEST_FAULT);
           return;
@@ -260,7 +260,7 @@ void AcTest_Task(void)
         return;
       }
       HeadingHold_Stop();
-      if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps))
+      if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps, LINE_ENTRY_FREE))
       {
         finish(AC_TEST_FAULT);
         return;
@@ -328,7 +328,8 @@ void AcTest_Task(void)
                        g_entry_turn_01deg, g_status.bitmap))
   {
     HeadingHold_Stop();
-    if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps))
+    LineTrack_Entry entry = g_bd_test ? LINE_ENTRY_RIGHT : LINE_ENTRY_LEFT;
+    if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps, entry))
     {
       finish(AC_TEST_FAULT);
       return;

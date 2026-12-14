@@ -222,8 +222,53 @@ static void test_wide_timeout(void)
   assert(g_stop_all_calls == 1U);
 }
 
+static void test_entry_guard(void)
+{
+  LineTrack_Status st;
+  reset_env();
+  g_tick = UINT32_MAX - 100U;
+  assert(LineTrack_Start(600));
+  assert(LineTrack_TakeOver(600, 300, LINE_ENTRY_LEFT));
+  run_ms(100U, 0x18U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == -40 && st.error_01mm == 0 && st.base_mmps == 600);
+  run_ms(45U, 0x30U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == -40 && st.error_01mm == 100);
+  run_ms(5U, 0x30U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == -40 + CHASSIS_DV_STEP_MMPS);
+  run_ms(145U, 0x30U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == 0 && st.error_01mm == 100 && st.base_mmps == 560);
+  run_ms(5U, 0x30U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == CHASSIS_DV_STEP_MMPS);
+
+  assert(LineTrack_TakeOver(600, 300, LINE_ENTRY_RIGHT));
+  run_ms(30U, 0x0CU);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == 40 && st.error_01mm == -100);
+  run_ms(30U, 0x60U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == 80);
+  run_ms(110U, 0x0CU);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == 0 && st.error_01mm == -100);
+  assert(LineTrack_TakeOver(600, 300, LINE_ENTRY_FREE));
+  run_ms(30U, 0x0CU);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == -40);
+  assert(LineTrack_TakeOver(600, 300, LINE_ENTRY_LEFT));
+  assert(LineTrack_Start(600));
+  run_ms(30U, 0x30U);
+  LineTrack_GetStatus(&st);
+  assert(st.dv_mmps == 40);
+}
+
 int main(void)
 {
+  test_entry_guard();
   test_idle_refresh();
   test_start_restart_and_bounds();
   test_unlimited_run();

@@ -6,6 +6,7 @@ $displayExe = Join-Path $displayBuild 'test_display.exe'
 & gcc -std=c11 -O2 -Wall -Wextra -Werror `
   -I (Join-Path $displayRoot 'tests\line_track\stubs') `
   -I (Join-Path $displayRoot 'Core\Lib\display') `
+  -I (Join-Path $displayRoot 'Core\Lib\task_app') `
   -I (Join-Path $displayRoot 'Core\Lib\oled') `
   -I (Join-Path $displayRoot 'Core\Lib\imu') `
   -I (Join-Path $displayRoot 'Core\Lib\key') `

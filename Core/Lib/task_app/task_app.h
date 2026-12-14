@@ -2,6 +2,7 @@
 #define TASK_APP_H
 
 #include "key.h"
+#include <stdbool.h>
 
 typedef enum
 {
@@ -28,6 +29,9 @@ typedef struct
   uint8_t state;
   uint8_t question; /* 0未选择，1～4对应题号 */
   uint8_t error;
+  uint8_t target_laps, completed_laps;
+  uint32_t last_lap_ms;
+  uint32_t elapsed_ms; /* 从起跑到任务结束的累计用时，不含启动及结束提示 */
 } TaskApp_Status;
 
 /* 均为前台接口；按键仍由DebugSerial唯一消费并转发。 */
@@ -35,6 +39,10 @@ void TaskApp_Init(void);
 void TaskApp_Task(void);
 void TaskApp_OnKeyEvent(const Key_Event *event);
 void TaskApp_GetStatus(TaskApp_Status *out);
+/* 串口独立启动Q4，圈数只对本次生效。 */
+bool TaskApp_StartQ4(int32_t laps);
+/* Q3/Q4在DA出弧时调用一次，返回是否已跑完。 */
+bool TaskApp_LapReached(uint32_t now);
 /* 路线层事件：节点提示不停车；完成/故障立即停机再提示。 */
 void TaskApp_NodeReached(void);
 void TaskApp_Complete(void);

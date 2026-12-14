@@ -10,6 +10,8 @@
 #include "key.h"
 #include "key_config.h"
 #include "task_app.h"
+#include "questions.h"
+#include "questions_config.h"
 #include "grayscale.h"
 #include "chassis_config.h"
 #include "line_track.h"
@@ -19,6 +21,7 @@
 #include "q2_probe_config.h"
 #include "bd_test_config.h"
 #include "icm45686.h"
+#include "imu_attitude.h"
 #include "indicator.h"
 #include "display.h"
 #include <string.h>
@@ -32,7 +35,11 @@ static uint8_t g_command_length, g_discard;
 /* 控制事件立即转发；串口提示独立暂存，背压不推迟按键启停。 */
 static uint8_t g_key_log[KEY_EVENT_QUEUE_SIZE], g_key_head, g_key_tail, g_key_count;
 static uint32_t g_last_send;
-static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5/7/8外环10ms；6双轮启动20ms。 */
+static uint8_t g_log_next;
+static uint8_t g_gray_next, g_gray_detail, g_gray_pos;
+static uint8_t g_trace_next, g_trace_pos, g_trace_last;
+static uint16_t g_trace_rows;
+static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5/7/8外环及9圈时10ms；6双轮启动20ms。 */
 #ifdef MOTOR_SPIN_TEST
 static uint16_t g_spin_read_index;
 static uint32_t g_spin_last_frame_ms;
@@ -41,12 +48,16 @@ static int32_t g_spin_error;
 #endif
 static void append(char c) { g_tx[g_length++] = c; }
 static void fw_prefix(void) { append('f'); append('w'); append(':'); }
-static void binary_field(uint8_t bits)
+static void binary_number(uint8_t bits)
 {
   for (int bit = 7; bit >= 0; bit--)
   {
     append((char)('0' + ((bits >> bit) & 1U)));
   }
+}
+static void binary_field(uint8_t bits)
+{
+  binary_number(bits);
   append(',');
 }
 static void number(int32_t value)
@@ -170,6 +181,11 @@ static void command(void)
     return;
   }
 
+  if (count == 1U && strcmp(cmd, "q4") == 0)
+  {
+    (void)TaskApp_StartQ4(values[0]);
+    return;
+  }
   if ((count <= 2U && strcmp(cmd, "bdtest") == 0) ||
       (count <= 3U && strcmp(cmd, "bdfix") == 0))
   {
@@ -237,9 +253,39 @@ static void command(void)
     (void)HeadingHold_SetGains(values[0], values[1]);
     return;
   }
+  if (count <= 1U && (strcmp(cmd, "qgray") == 0 || strcmp(cmd, "qtrace") == 0))
+  {
+    TaskApp_Status task;
+    TaskApp_GetStatus(&task);
+    if (task.state == TASK_APP_RUNNING || task.state == TASK_APP_STARTING) { return; }
+    if (strcmp(cmd, "qtrace") == 0)
+    {
+      if (count && (values[0] < 1 || values[0] > (int32_t)(2U * QUESTION4_MAX_LAPS))) { return; }
+      g_trace_next = count ? (uint8_t)values[0] : 1U;
+      g_trace_last = count ? g_trace_next : 2U * QUESTION4_MAX_LAPS;
+      g_trace_rows = g_trace_pos = g_gray_next = g_log_next = 0U;
+      return;
+    }
+    if (count && (values[0] < 1 || values[0] > (int32_t)GRAY_LOG_WINDOWS)) { return; }
+    g_trace_next = 0U;
+    g_gray_detail = count ? (uint8_t)values[0] : 0U;
+    g_gray_next = count ? g_gray_detail : 1U;
+    g_gray_pos = g_log_next = 0U;
+    return;
+  }
   if (count == 0U)
   {
-    if (strcmp(cmd, "stop") == 0)
+    if (strcmp(cmd, "qlog") == 0)
+    {
+      TaskApp_Status task;
+      TaskApp_GetStatus(&task);
+      if (task.state != TASK_APP_RUNNING && task.state != TASK_APP_STARTING)
+      {
+        g_log_next = 1U;
+        g_gray_next = g_trace_next = 0U;
+      }
+    }
+    else if (strcmp(cmd, "stop") == 0)
     {
       TaskApp_Release();
       AcTest_Release();
@@ -286,7 +332,7 @@ static void command(void)
     {
       (void)AcTest_SetEntryTurnAngle(value);
     }
-    else if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 8)
+    else if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 9)
     {
       g_scope = (uint8_t)value;
       g_last_send = HAL_GetTick();
@@ -349,6 +395,8 @@ static void command(void)
 }
 void DebugSerial_Init(void)
 {
+  g_log_next = 0U;
+  g_gray_next = g_trace_next = 0U;
   g_key_head = g_key_tail = g_key_count = 0U;
   g_length = g_sent = 0U;
   g_command_length = g_discard = g_scope = 0U;
@@ -490,6 +538,167 @@ static void q2_probe_telemetry(void)
   append('\n');
 }
 
+/* 每次只填一帧，等UART接收完整帧后再取下一条。41为事件，42为结束。 */
+static void log_telemetry(void)
+{
+  uint8_t index = g_log_next - 1U;
+  const RouteEvent *e = Question_LogAt(index);
+  fw_prefix();
+  if (e)
+  {
+    field(41);
+    field(g_log_next++);
+    field(index / 6U + 1U);
+    field(e->phase);
+    field(e->reason);
+    field((int32_t)e->board_ms);
+    field(e->duration_ms);
+    field(e->yaw_01deg);
+    field(e->rate_01dps);
+    field(e->error_01deg);
+    field(e->dv_mmps);
+    field(e->base_mmps);
+    binary_field(e->bitmap);
+    binary_number(e->last_black);
+  }
+  else
+  {
+    field(42);
+    number(index);
+    g_log_next = 0U;
+  }
+  append('\n');
+}
+
+/* 43摘要：窗口、圈、弧段、弧时、相对航向、原始全白拍数、表决恢复延时、
+ * 全白前和恢复首拍的原始位图、两者是否有共同探头。-1表示窗口内未见恢复。 */
+static void gray_summary(const volatile GraySample *s)
+{
+  unsigned first = GRAY_LOG_PRE, end = GRAY_LOG_PRE, voted = GRAY_LOG_PRE;
+  while (first && !s[first - 1U].raw) { --first; }
+  while (end < GRAY_LOG_SIZE && !s[end].raw) { ++end; }
+  while (voted < GRAY_LOG_SIZE && !s[voted].voted) { ++voted; }
+  uint8_t before = first ? s[first - 1U].raw : 0U;
+  uint8_t after = end < GRAY_LOG_SIZE ? s[end].raw : 0U;
+  const RouteEvent *e = Question_LogAt(g_gray_next * 3U - 1U);
+  field(43);
+  field(g_gray_next);
+  field((g_gray_next + 1U) / 2U);
+  field(g_gray_next & 1U ? 3 : 6);
+  field(e ? e->duration_ms : 0);
+  field(e ? e->yaw_01deg : 9999);
+  field(end == GRAY_LOG_SIZE ? -1 : (int32_t)(end - first));
+  field(voted == GRAY_LOG_SIZE ? -1 : (int32_t)(voted - GRAY_LOG_PRE));
+  binary_field(before);
+  binary_field(after);
+  number(end > first && (before & after) != 0U);
+}
+
+static void gray_telemetry(void)
+{
+  TaskApp_Status task;
+  TaskApp_GetStatus(&task);
+  if (task.state == TASK_APP_STARTING || task.state == TASK_APP_RUNNING)
+  {
+    g_gray_next = 0U;
+    return;
+  }
+  if (g_gray_next > LineTrack_WindowCount())
+  {
+    fw_prefix();
+    field(45);
+    number(LineTrack_WindowCount());
+    append('\n');
+    g_gray_next = 0U;
+    return;
+  }
+  const volatile GraySample *s = LineTrack_Window(g_gray_next - 1U);
+  if (!s) { return; } /* 最后一段停车后继续采满，下一轮前台再尝试。 */
+  fw_prefix();
+  if (!g_gray_detail)
+  {
+    gray_summary(s);
+    ++g_gray_next;
+  }
+  else
+  {
+    field(44);
+    field(g_gray_next);
+    field((int32_t)g_gray_pos - (int32_t)GRAY_LOG_PRE);
+    binary_field(s[g_gray_pos].raw);
+    binary_number(s[g_gray_pos].voted);
+    if (++g_gray_pos == GRAY_LOG_SIZE) { g_gray_next = GRAY_LOG_WINDOWS + 1U; }
+  }
+  append('\n');
+}
+
+static void trace_telemetry(void)
+{
+  TaskApp_Status task;
+  TaskApp_GetStatus(&task);
+  if (task.state == TASK_APP_STARTING || task.state == TASK_APP_RUNNING)
+  {
+    g_trace_next = 0U;
+    return;
+  }
+  const TrackTrace *t = Question_TraceAt(g_trace_next - 1U, g_trace_pos);
+  if (!t && g_trace_pos && g_trace_next < g_trace_last)
+  {
+    ++g_trace_next;
+    g_trace_pos = 0U;
+    t = Question_TraceAt(g_trace_next - 1U, 0U);
+  }
+  fw_prefix();
+  if (t)
+  {
+    field(46);
+    field(g_trace_next);
+    field(t->elapsed_ms);
+    binary_field(t->bitmap);
+    field(t->error_mm);
+    field(t->yaw_01deg);
+    field(t->rate_01dps);
+    field(t->dv_mmps);
+    field(t->base_mmps);
+    field(t->left_mmps);
+    number(t->right_mmps);
+    ++g_trace_pos;
+    ++g_trace_rows;
+  }
+  else
+  {
+    field(47);
+    number(g_trace_rows);
+    g_trace_next = 0U;
+  }
+  append('\n');
+}
+
+static void lap_telemetry(void)
+{
+  TaskApp_Status task;
+  HeadingHold_Status heading;
+  LineTrack_Status line;
+  ImuAttitude_Sample imu;
+  TaskApp_GetStatus(&task);
+  HeadingHold_GetStatus(&heading);
+  LineTrack_GetStatus(&line);
+  bool valid = ImuAttitude_GetLatest(&imu) && imu.calibrated && imu.heading_continuous;
+  fw_prefix();
+  field((int32_t)HAL_GetTick());
+  field(task.state);
+  field(task.target_laps);
+  field(task.completed_laps);
+  field((int32_t)task.last_lap_ms);
+  field(valid ? (int32_t)(imu.yaw_deg * 10.0f) : 9999);
+  field(heading.state == HEADING_HOLD_RUNNING ? heading.error_01deg : 0);
+  field(heading.state);
+  field(line.state);
+  binary_field(line.bitmap);
+  number(task.error);
+  append('\n');
+}
+
 static void heading_telemetry(void)
 {
   HeadingHold_Status status;
@@ -627,11 +836,15 @@ void DebugSerial_Task(void)
       --g_key_count;
       while (*suffix) { append(*suffix++); }
     }
+    if (!g_length && g_log_next) { log_telemetry(); }
+    if (!g_length && g_gray_next) { gray_telemetry(); }
+    if (!g_length && g_trace_next) { trace_telemetry(); }
     uint32_t period = g_scope == 0U ? 50U : (g_scope == 6U ? 20U : (g_scope <= 2U ? 5U : 10U));
     if (!g_length && (uint32_t)(HAL_GetTick() - g_last_send) >= period)
     {
       g_last_send = HAL_GetTick();
       if (g_scope == 6U) { startup_telemetry(); }
+      else if (g_scope == 9U) { lap_telemetry(); }
       else if (g_scope == 8U) { q2_probe_telemetry(); }
       else if (g_scope == 7U) { ac_telemetry(true); }
       else if (g_scope == 5U) { ac_telemetry(false); }

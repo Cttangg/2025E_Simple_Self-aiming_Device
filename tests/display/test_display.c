@@ -1,4 +1,5 @@
 #include "display.h"
+#include "task_app.h"
 #include "oled.h"
 #include "icm45686.h"
 #include <assert.h>
@@ -9,9 +10,19 @@ static uint32_t now;
 static bool initialized, calibrated, ready, busy;
 static OLED_Result submit_result;
 static unsigned submits;
+static unsigned partial;
+static TaskApp_Status task;
 static char screen[4][17];
 
 uint32_t HAL_GetTick(void) { return now; }
+void TaskApp_GetStatus(TaskApp_Status *out) { *out = task; }
+OLED_Result OLED_ShowString(uint8_t line, uint8_t column, const char *text, uint8_t size)
+{
+  assert(line == 3U && column == 10U && size == 2U && strlen(text) == 7U);
+  ++partial;
+  if (submit_result == OLED_OK) { memcpy(&screen[2][9], text, 7U); }
+  return submit_result;
+}
 bool ImuAttitude_IsCalibrated(void) { return calibrated; }
 void Icm45686_GetStatus(Icm45686_Status *out)
 {
@@ -53,7 +64,7 @@ int main(void)
   assert(submits == 1U);
   expect_line(0, "IMU: CALIBRATING");
   expect_line(1, "STATE: IDLE");
-  expect_line(2, "PATH: --");
+  expect_line(2, "PATH: --   0.00s");
   expect_line(3, "TASK: -- KEY:--");
 
   busy = true;
@@ -73,20 +84,23 @@ int main(void)
   assert(submits == 2U);
   expect_line(0, "IMU: READY");
   expect_line(1, "STATE: RUN");
-  expect_line(2, "PATH: AC");
+  expect_line(2, "PATH: AC   0.00s");
   expect_line(3, "TASK: H3 KEY:K3");
   for (unsigned i = 0U; i < 10U; ++i)
   {
     now += 100U;
+    task.elapsed_ms += 100U;
     Display_Task();
   }
-  assert(submits == 2U); /* 完成后刷新一次，不重复刷屏。 */
+  assert(submits == 2U && partial == 10U);
+  expect_line(2, "PATH: AC   1.00s");
+  task.elapsed_ms = 0U;
 
   Display_SetState(DISPLAY_IDLE);
   Display_SetPath(DISPLAY_PATH_NONE);
   Display_Task();
   expect_line(1, "STATE: IDLE");
-  expect_line(2, "PATH: --");
+  expect_line(2, "PATH: --   0.00s");
   unsigned previous = submits;
   Display_SetState((Display_State)-1);
   Display_SetPath((Display_Path)99);
@@ -131,6 +145,43 @@ int main(void)
   Display_SetState(DISPLAY_TIMEOUT);
   Display_Task();
   expect_line(1, "STATE: TIMEOUT");
+  task.target_laps = 4U;
+  Display_SetState(DISPLAY_START);
+  Display_Task();
+  expect_line(3, "TASK: H4 LAP:0/4");
+  Display_SetState(DISPLAY_RUN);
+  Display_SetPath(DISPLAY_PATH_AC);
+  Display_Task();
+  expect_line(3, "TASK: H4 LAP:1/4");
+  busy = true;
+  now += 100U;
+  Display_Task();
+  assert(partial == 10U);
+  busy = false;
+  submit_result = OLED_ERR_BUSY;
+  Display_Task();
+  submit_result = OLED_OK;
+  task.elapsed_ms = 12359U;
+  Display_Task();
+  assert(partial == 12U);
+  expect_line(2, "PATH: AC  12.35s");
+  task.completed_laps = 2U;
+  Display_SetPath(DISPLAY_PATH_CB);
+  Display_Task();
+  expect_line(3, "TASK: H4 LAP:3/4");
+  task.completed_laps = 4U;
+  task.elapsed_ms = 35820U;
+  Display_SetState(DISPLAY_DONE);
+  Display_SetPath(DISPLAY_PATH_DA);
+  Display_Task();
+  expect_line(2, "PATH: DA  35.82s");
+  expect_line(3, "TASK: H4 LAP:4/4");
+  now += 1000U;
+  Display_SetState(DISPLAY_READY);
+  Display_SetPath(DISPLAY_PATH_NONE);
+  Display_Task();
+  expect_line(2, "PATH: --  35.82s");
+  assert(partial == 12U);
   puts("Display state, deferred refresh and key selection tests passed");
   return 0;
 }

@@ -1,6 +1,7 @@
 #include "task_app.h"
 #include "task_app_config.h"
 #include "questions_config.h"
+#include "questions.h"
 #include "heading_hold.h"
 #include "line_track.h"
 #include "display.h"
@@ -26,6 +27,11 @@ bool ImuAttitude_GetLatest(ImuAttitude_Sample *out)
   *out = (ImuAttitude_Sample){.yaw_deg = yaw, .timestamp_ms = now,
     .valid = imu_valid, .calibrated = true, .heading_continuous = imu_valid, .yaw_rate_valid = true};
   return imu_valid;
+}
+Motor_Result Motor_GetSpeedSample(Motor_Id id, Motor_SpeedSample *out)
+{
+  *out = (Motor_SpeedSample){.speed_milli = id == MOTOR_1 ? 17140 : 20568};
+  return MOTOR_OK;
 }
 Motor_Result Motor_SetSpeed(Motor_Id id, int32_t target)
 {
@@ -182,6 +188,7 @@ static void q2_step(uint32_t ms)
     LineTrack_Tick1ms();
     TaskApp_Task();
     LineTrack_Task();
+    Question_TraceTask();
     HeadingHold_Task();
   }
 }
@@ -296,8 +303,11 @@ static void test_q3_shared_origin(void)
   HeadingHold_GetStatus(&h);
   assert(h.error_01deg == -370);
   yaw = 133.0f;
+  q2_step(497U);
   gray = 0x04U;
   q2_step(2U);
+  assert(path == DISPLAY_PATH_AC);
+  q2_step(1U);
   HeadingHold_GetStatus(&h);
   assert(path == DISPLAY_PATH_CB && led && buzzer && h.error_01deg == 570);
   yaw = 153.0f;
@@ -313,8 +323,18 @@ static void test_q3_shared_origin(void)
   HeadingHold_GetStatus(&h);
   assert(path == DISPLAY_PATH_BD && led && buzzer && h.error_01deg == 620);
   assert(speed_writes == writes && motor_stops == before);
+  /* 回放出弧后第9、10 ms的短暂见黑，表决通过也不能触发D点修正。 */
+  q2_step(8U);
+  gray = 0x04U;
+  q2_step(1U);
+  gray = 0x7EU;
+  q2_step(1U);
+  LineTrack_GetStatus(&line);
+  assert(line.bitmap == 0x04U && path == DISPLAY_PATH_BD);
+  gray = 0U;
   yaw = 28.0f;
-  q2_step(200U);
+  q2_step(488U);
+  assert(path == DISPLAY_PATH_BD);
   gray = 0x20U;
   q2_step(2U);
   HeadingHold_GetStatus(&h);
@@ -336,8 +356,117 @@ static void test_q3_shared_origin(void)
 
   start_q3();
   gray = 1U;
-  q2_step(2U + QUESTION3_CORRECTION_TIMEOUT_MS);
+  q2_step(QUESTION3_CAPTURE_GUARD_MS + QUESTION3_CORRECTION_TIMEOUT_MS);
   assert(status().error == TASK_APP_ERROR_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+}
+
+static void run_q4_laps(unsigned count)
+{
+  q2_step(TASK_APP_START_MS);
+  unsigned before = motor_stops;
+  uint32_t run_start = now;
+  for (unsigned lap = 1; lap <= count; ++lap)
+  {
+    uint32_t start = now;
+    assert(status().target_laps == count && path == DISPLAY_PATH_AC);
+    assert(!TaskApp_StartQ4(1));
+    yaw = lap == 1U ? 44.0f : 43.0f; /* 起跑81度，首圈-37度，跨圈-38度。 */
+    q2_step(QUESTION3_CAPTURE_GUARD_MS);
+    gray = 4U;
+    q2_step(2U);
+    yaw += 20.0f;
+    q2_step(20U);
+    yaw = -123.0f;
+    q2_step(200U);
+    gray = 0U;
+    q2_step(2U);
+    assert(path == DISPLAY_PATH_BD);
+    yaw = -61.0f;
+    q2_step(QUESTION3_CAPTURE_GUARD_MS);
+    gray = 32U;
+    q2_step(2U);
+    yaw = -81.0f;
+    q2_step(20U);
+    yaw = 106.0f;
+    q2_step(350U);
+    assert(!Question_TraceAt(0, 0));
+    gray = 0U;
+    q2_step(1U);
+    unsigned writes = speed_writes;
+    q2_step(1U);
+    assert(status().completed_laps == lap && status().last_lap_ms == now - start);
+    assert(status().elapsed_ms == now - run_start);
+    if (lap < count)
+    {
+      HeadingHold_Status h;
+      HeadingHold_GetStatus(&h);
+      assert(status().state == TASK_APP_RUNNING && led && buzzer);
+      assert(h.error_01deg == -630 && speed_writes == writes && motor_stops == before);
+    }
+  }
+  assert(status().state == TASK_APP_COMPLETING && targets[0] == 0 && targets[1] == 0);
+  q2_step(TASK_APP_COMPLETE_MS);
+  assert(status().state == TASK_APP_READY && status().completed_laps == count);
+  for (unsigned i = 0; i < count * 6U; ++i)
+  {
+    const RouteEvent *e = Question_LogAt(i);
+    assert(e && e->phase == i % 6U + 1U);
+    assert(e->reason == (i + 1U == count * 6U ? ROUTE_DONE : ROUTE_NEXT));
+    if (i) { assert(e->board_ms - Question_LogAt(i - 1U)->board_ms == e->duration_ms); }
+    if (e->phase == 1)
+    {
+      assert(e->bitmap == 4 && e->yaw_01deg == (i == 0U ? -370 : -380));
+      assert(e->error_01deg == 0);
+    }
+    if (e->phase == 2) { assert(e->yaw_01deg + e->error_01deg == 200); }
+    if (e->phase == 3) { assert(e->bitmap == 0 && e->last_black == 4 && e->yaw_01deg == 1560); }
+    if (e->phase == 6) { assert(e->bitmap == 0 && e->last_black == 32 && e->yaw_01deg == 250); }
+  }
+  assert(!Question_LogAt(count * 6U));
+  for (unsigned w = 0; w < count * 2U; ++w)
+  {
+    const RouteEvent *exit_event = Question_LogAt(3U * w + 2U);
+    unsigned end = w % 2U ? 300U : exit_event->duration_ms;
+    unsigned last = (end + 4U) / 5U;
+    for (unsigned i = 0; i <= last; ++i)
+    {
+      const TrackTrace *t = Question_TraceAt(w, i);
+      assert(t && t->elapsed_ms == (i == last ? end : 5U * i));
+      assert(t->left_mmps == 500 && t->right_mmps == 600);
+      assert(t->bitmap == (w % 2U ? 32U : (i == last ? 0U : 4U)));
+    }
+    assert(!Question_TraceAt(w, last + 1U));
+  }
+  assert(!Question_TraceAt(count * 2U, 0));
+  assert(LineTrack_WindowCount() == 2U * count);
+  for (unsigned i = 0; i < count * 2U; ++i)
+  {
+    const volatile GraySample *s = LineTrack_Window(i);
+    assert(s && s[18].raw == (i % 2U ? 32U : 4U));
+    assert(s[19].raw == 0 && s[19].voted != 0);
+    assert(s[20].voted == 0 && s[99].raw == 0);
+  }
+}
+
+static void test_q4_independent_starts(void)
+{
+  reset();
+  assert(!TaskApp_StartQ4(0) && !TaskApp_StartQ4(5));
+  assert(TaskApp_StartQ4(2));
+  assert(!TaskApp_StartQ4(2));
+  run_q4_laps(2U);
+  reset();
+  click(KEY_ID_4);
+  click(KEY_ID_4);
+  run_q4_laps(4U);
+  start_q3();
+  assert(!Question_LogAt(0));
+  q2_step(QUESTION3_STRAIGHT_TIMEOUT_MS);
+  assert(Question_LogAt(0)->reason == ROUTE_TIMEOUT && !Question_LogAt(1));
+  assert(!Question_TraceAt(0, 0));
+  start_q3();
+  click(KEY_ID_4);
+  assert(Question_LogAt(0)->reason == ROUTE_CANCEL && !Question_LogAt(1));
 }
 
 int main(void)
@@ -349,6 +478,7 @@ int main(void)
   test_q2_full_route_and_absolute_heading();
   test_q2_timeouts_cancel_and_imu_fault();
   test_q3_shared_origin();
-  puts("Q1/Q2/Q3 integrated route, heading handoff, indication and timeout tests passed");
+  test_q4_independent_starts();
+  puts("Q1-Q4 integrated routes, lap counts, handoff and timeout tests passed");
   return 0;
 }
