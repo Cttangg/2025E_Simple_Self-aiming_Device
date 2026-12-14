@@ -331,6 +331,63 @@ static void test_driver_command_guard(void)
   assert(targets[0] == 5000); /* 释放上层后可再次调试。 */
 }
 
+static void test_heading_step(void)
+{
+  reset();
+  command("scope 10\n");
+  task_status.state = TASK_APP_RUNNING;
+  command("hstep 600 72\n");
+  task_status.state = TASK_APP_IDLE;
+  command("hstep 601 72\n");
+  command("hstep 600 91\n");
+  command("hstep 600 0\n");
+  assert(!HeadingStep_Active() && !targets[0] && !targets[1]);
+  command("hstep 600 72\n");
+  assert(HeadingStep_Active());
+  command("head 400 0\n");
+  command("hstep 600 -72\n");
+  command("hstepcfg 40 350\n");
+  for (unsigned i = 0; i < 499; ++i) { step(0xff); }
+  const HeadingStep_Status *s = HeadingStep_StatusView();
+  assert(s->state == 1 && s->target_01deg == 0 && s->base_mmps == 600);
+  step(0xff);
+  DebugSerial_Task();
+  assert(strstr(tx, "fw:500,720,0,0,-20,300,280,0,320,0,2\n"));
+  for (unsigned i = 0; i < 999; ++i) { step(0); }
+  assert(s->state == 2 && s->dv_mmps == -200);
+  step(0);
+  assert(s->state == 3 && s->elapsed_ms == 1500 && !targets[0] && !targets[1]);
+
+  command("hstepcfg 40 350\n");
+  command("hstepcfg 61 400\n");
+  command("hsteppd 10000 200\n");
+  command("hstep 600 -72\n");
+  for (unsigned i = 0; i < 500; ++i) { step(0); }
+  assert(s->target_01deg == -720 && s->dv_mmps == 40 && s->base_mmps == 350);
+  for (unsigned i = 0; i < 50; ++i) { step(0); }
+  assert(s->dv_mmps == 250);
+  key_pending = true;
+  DebugSerial_Task();
+  assert(!key_forwarded && s->state == 4 && !targets[0] && !targets[1]);
+
+  command("hstep 600 72\n");
+  command("stop\n");
+  assert(s->state == 4 && !targets[0] && !targets[1]);
+  command("hstep 600 72\n");
+  now += 31;
+  HeadingHold_Task();
+  assert(s->state == 5 && !targets[0] && !targets[1]);
+  step(0);
+  command("head 600 10\n");
+  for (unsigned i = 0; i < 25; ++i) { step(0); }
+  HeadingHold_Status h;
+  HeadingHold_GetStatus(&h);
+  assert(h.dv_mmps == -55 && h.base_mmps == 500);
+  command("stop\n");
+  command("hstepcfg 20 300\n");
+  command("hsteppd 8000 200\n");
+}
+
 static void test_imu_command(void)
 {
   HeadingHold_Status heading;
@@ -893,6 +950,7 @@ int main(void)
   test_serial_and_control_ownership();
   test_driver_command_guard();
   test_imu_command();
+  test_heading_step();
   test_startup_telemetry();
   test_ac_correction();
   test_correction_exits();

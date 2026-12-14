@@ -13,3 +13,5 @@ $acSources = @('tests/ac_test/test_ac_test.c','Core/Lib/ac_test/ac_test.c','Core
 if ($LASTEXITCODE -ne 0) { throw 'AC test compilation failed' }
 & $acExe
 if ($LASTEXITCODE -ne 0) { throw 'AC tests failed' }
+& python (Join-Path $PSScriptRoot 'test_hstep_capture.py')
+if ($LASTEXITCODE -ne 0) { throw 'Heading step capture tests failed' }

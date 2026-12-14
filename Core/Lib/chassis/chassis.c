@@ -57,8 +57,13 @@ static bool set_wheel_targets(int32_t base_mmps, int32_t dv)
 
 bool Chassis_Drive(int32_t base_mmps, int32_t dv_mmps)
 {
+  return Chassis_DriveWithStep(base_mmps, dv_mmps, CHASSIS_DV_STEP_MMPS);
+}
+
+bool Chassis_DriveWithStep(int32_t base_mmps, int32_t dv_mmps, int32_t step_mmps)
+{
   int32_t lim = clamp_i32(base_mmps - CHASSIS_WHEEL_MIN_MMPS, 0, CHASSIS_DV_MAX_MMPS);
-  int32_t dv = clamp_i32(dv_mmps, g_dv - CHASSIS_DV_STEP_MMPS, g_dv + CHASSIS_DV_STEP_MMPS);
+  int32_t dv = clamp_i32(dv_mmps, g_dv - step_mmps, g_dv + step_mmps);
   return set_wheel_targets(base_mmps, clamp_i32(dv, -lim, lim));
 }
 

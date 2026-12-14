@@ -39,7 +39,7 @@ static uint8_t g_log_next;
 static uint8_t g_gray_next, g_gray_detail, g_gray_pos;
 static uint8_t g_trace_next, g_trace_pos, g_trace_last;
 static uint16_t g_trace_rows;
-static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5/7/8外环及9圈时10ms；6双轮启动20ms。 */
+static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5/7/8外环、9圈时、10航向阶跃10ms；6双轮启动20ms。 */
 #ifdef MOTOR_SPIN_TEST
 static uint16_t g_spin_read_index;
 static uint32_t g_spin_last_frame_ms;
@@ -115,7 +115,7 @@ static bool reject_driver_command(const char *cmd)
       strcmp(cmd, "pi") != 0 && strcmp(cmd, "accel") != 0 &&
       strcmp(cmd, "led") != 0 && strcmp(cmd, "buzzer") != 0 &&
       strcmp(cmd, "spin_step") != 0 && strcmp(cmd, "wheel1_step") != 0 &&
-      strcmp(cmd, "wheel2_step") != 0)
+      strcmp(cmd, "wheel2_step") != 0 && strcmp(cmd, "hstep") != 0)
   {
     return false;
   }
@@ -176,11 +176,40 @@ static void command(void)
     count++;
   }
 
+  if (HeadingStep_Active() && strcmp(cmd, "stop") != 0 && strcmp(cmd, "scope") != 0)
+  {
+    return;
+  }
   if (reject_driver_command(cmd))
   {
     return;
   }
 
+  if (count == 2U && strcmp(cmd, "hstep") == 0)
+  {
+    for (uint8_t i = 0; i < MOTOR_COUNT; ++i)
+    {
+      Motor_SpeedSample sample;
+      if (Motor_GetSpeedSample((Motor_Id)i, &sample) != MOTOR_OK || sample.enabled ||
+          sample.target_milli || Motor_GetOutput((Motor_Id)i)) { return; }
+    }
+    if (HeadingStep_Start(values[0], values[1]))
+    {
+      g_log_next = g_trace_next = g_gray_next = 0U;
+      g_last_send = HAL_GetTick();
+    }
+    return;
+  }
+  if (count == 2U && strcmp(cmd, "hsteppd") == 0)
+  {
+    (void)HeadingStep_SetGains(values[0], values[1]);
+    return;
+  }
+  if (count == 2U && strcmp(cmd, "hstepcfg") == 0)
+  {
+    (void)HeadingStep_SetLimits(values[0], values[1]);
+    return;
+  }
   if (count == 1U && strcmp(cmd, "q4") == 0)
   {
     (void)TaskApp_StartQ4(values[0]);
@@ -332,7 +361,7 @@ static void command(void)
     {
       (void)AcTest_SetEntryTurnAngle(value);
     }
-    else if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 9)
+    else if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 10)
     {
       g_scope = (uint8_t)value;
       g_last_send = HAL_GetTick();
@@ -699,6 +728,33 @@ static void lap_telemetry(void)
   append('\n');
 }
 
+static int32_t wheel_mmps(int32_t milli)
+{
+  int32_t half = CHASSIS_MILLI_PER_MMPS_X100 / 2;
+  return (milli * 100 + (milli < 0 ? -half : half)) / CHASSIS_MILLI_PER_MMPS_X100;
+}
+
+static void step_telemetry(void)
+{
+  const HeadingStep_Status *s = HeadingStep_StatusView();
+  fw_prefix();
+  field(s->elapsed_ms);
+  field(s->target_01deg);
+  field(s->yaw_01deg);
+  field(s->rate_01dps);
+  field(s->dv_mmps);
+  field(s->base_mmps);
+  for (uint8_t i = 0; i < MOTOR_COUNT; ++i)
+  {
+    Motor_SpeedSample sample = {0};
+    (void)Motor_GetSpeedSample((Motor_Id)i, &sample);
+    field(wheel_mmps(sample.target_milli));
+    field(wheel_mmps(sample.speed_milli));
+  }
+  number(s->state);
+  append('\n');
+}
+
 static void heading_telemetry(void)
 {
   HeadingHold_Status status;
@@ -790,7 +846,8 @@ void DebugSerial_Task(void)
   Key_Event event;
   if (Key_ReadEvent(&event))
   {
-    TaskApp_OnKeyEvent(&event);
+    if (HeadingStep_Active() && event.type == KEY_EVENT_PRESSED) { HeadingHold_Stop(); }
+    else { TaskApp_OnKeyEvent(&event); }
     if (event.type == KEY_EVENT_PRESSED && event.key < KEY_COUNT && g_key_count < KEY_EVENT_QUEUE_SIZE)
     {
       g_key_log[g_key_head] = event.key;
@@ -843,7 +900,8 @@ void DebugSerial_Task(void)
     if (!g_length && (uint32_t)(HAL_GetTick() - g_last_send) >= period)
     {
       g_last_send = HAL_GetTick();
-      if (g_scope == 6U) { startup_telemetry(); }
+      if (g_scope == 10U) { step_telemetry(); }
+      else if (g_scope == 6U) { startup_telemetry(); }
       else if (g_scope == 9U) { lap_telemetry(); }
       else if (g_scope == 8U) { q2_probe_telemetry(); }
       else if (g_scope == 7U) { ac_telemetry(true); }

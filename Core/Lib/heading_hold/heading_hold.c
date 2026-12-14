@@ -24,6 +24,14 @@ static int32_t g_rate_mdps;
 static uint32_t g_sample_ts;
 static uint32_t g_last_ms;
 
+enum { STEP_IDLE, STEP_STRAIGHT, STEP_TURN, STEP_DONE, STEP_CANCEL, STEP_FAULT };
+enum { STEP_SWITCH_MS = 500, STEP_END_MS = 1500 };
+static HeadingStep_Status g_step;
+static uint32_t g_step_start;
+static int16_t g_step_angle;
+static int16_t g_step_kp = HEADING_KP_MILLI, g_step_kd = HEADING_KD_MILLI;
+static int16_t g_step_slew = CHASSIS_DV_STEP_MMPS, g_step_floor = CHASSIS_BASE_MIN_MMPS;
+
 static int32_t clamp_sym(int32_t value, int32_t lim)
 {
   return value > lim ? lim : (value < -lim ? -lim : value);
@@ -156,8 +164,47 @@ bool HeadingHold_StartTurn(int32_t angle_deg)
   return true;
 }
 
+bool HeadingStep_Active(void)
+{
+  return g_step.state == STEP_STRAIGHT || g_step.state == STEP_TURN;
+}
+
+const HeadingStep_Status *HeadingStep_StatusView(void)
+{
+  return &g_step;
+}
+
+bool HeadingStep_Start(int32_t cruise_mmps, int32_t angle_deg)
+{
+  if (g_state == HEADING_HOLD_RUNNING || angle_deg == 0 || angle_deg < -90 || angle_deg > 90 ||
+      cruise_mmps > 600 || !HeadingHold_Start(cruise_mmps, 0)) { return false; }
+  g_step_start = g_last_ms;
+  g_step_angle = (int16_t)angle_deg;
+  g_step = (HeadingStep_Status){.state = STEP_STRAIGHT, .base_mmps = g_base};
+  return true;
+}
+
+bool HeadingStep_SetLimits(int32_t step_mmps, int32_t floor_mmps)
+{
+  if (HeadingStep_Active() || step_mmps < 1 || step_mmps > 60 ||
+      floor_mmps < CHASSIS_BASE_MIN_MMPS || floor_mmps > 400) { return false; }
+  g_step_slew = (int16_t)step_mmps;
+  g_step_floor = (int16_t)floor_mmps;
+  return true;
+}
+
+static void finish_step(uint8_t state)
+{
+  g_step.state = state;
+  g_step.dv_mmps = g_step.base_mmps = 0;
+  g_state = state == STEP_FAULT ? HEADING_HOLD_FAULT :
+            (state == STEP_DONE ? HEADING_HOLD_DONE : HEADING_HOLD_IDLE);
+  Chassis_Stop();
+}
+
 void HeadingHold_Stop(void)
 {
+  if (HeadingStep_Active()) { finish_step(STEP_CANCEL); }
   if (g_state == HEADING_HOLD_RUNNING || g_turning)
   {
     g_state = HEADING_HOLD_IDLE;
@@ -165,13 +212,23 @@ void HeadingHold_Stop(void)
   g_turning = false;
 }
 
+static bool valid_gains(int32_t kp_milli, int32_t kd_milli)
+{
+  return kp_milli >= 0 && kp_milli <= HEADING_KP_MAX_MILLI &&
+         kd_milli >= 0 && kd_milli <= HEADING_KD_MAX_MILLI;
+}
+
+bool HeadingStep_SetGains(int32_t kp_milli, int32_t kd_milli)
+{
+  if (HeadingStep_Active() || !valid_gains(kp_milli, kd_milli)) { return false; }
+  g_step_kp = (int16_t)kp_milli;
+  g_step_kd = (int16_t)kd_milli;
+  return true;
+}
+
 bool HeadingHold_SetGains(int32_t kp_milli, int32_t kd_milli)
 {
-  if (kp_milli < 0 || kp_milli > HEADING_KP_MAX_MILLI ||
-      kd_milli < 0 || kd_milli > HEADING_KD_MAX_MILLI)
-  {
-    return false;
-  }
+  if (!valid_gains(kp_milli, kd_milli)) { return false; }
   g_kp = kp_milli;
   g_kd = kd_milli;
   return true;
@@ -189,6 +246,28 @@ void HeadingHold_Task(void)
   }
 
   uint32_t now = HAL_GetTick();
+  bool testing = HeadingStep_Active();
+  if (testing)
+  {
+    /* 限时先于控制节拍及 IMU 新帧检查，蓝牙中断不延长测试。 */
+    uint32_t elapsed = now - g_step_start;
+    g_step.elapsed_ms = elapsed >= STEP_END_MS ? STEP_END_MS : (uint16_t)elapsed;
+    if (elapsed >= STEP_END_MS)
+    {
+      finish_step(STEP_DONE);
+      return;
+    }
+    if (elapsed >= STEP_SWITCH_MS && g_step.state == STEP_STRAIGHT)
+    {
+      if (!HeadingHold_SetRelativeTarget(g_step_angle))
+      {
+        finish_step(STEP_FAULT);
+        return;
+      }
+      g_step.target_01deg = g_step_angle * 10;
+      g_step.state = STEP_TURN;
+    }
+  }
   if ((uint32_t)(now - g_last_ms) < HEADING_PERIOD_MS)
   {
     return;
@@ -200,8 +279,9 @@ void HeadingHold_Task(void)
     return;
   }
 
-  if (!read_attitude(&yaw, &rate, &ts))
+  if (!read_attitude(&yaw, &rate, &ts) || (testing && (uint32_t)(HAL_GetTick() - ts) > 30U))
   {
+    if (testing) { finish_step(STEP_FAULT); return; }
     g_state = HEADING_HOLD_FAULT;
     Chassis_Stop();
     return;
@@ -255,7 +335,9 @@ void HeadingHold_Task(void)
   /* kp <= 20000, |e| <= 180000 -> kp * (e / 10) <= 3.6e8；kd <= 2000, rate_c 限幅防溢出。 */
   int32_t rate_c = clamp_sym(rate / 10, 100000);
   int32_t control_e = clamp_sym(e, 180000);
-  int32_t omega = clamp_sym((g_kp * (control_e / 10)) / 100 - (g_kd * rate_c) / 100, 400000);
+  int32_t kp = testing ? g_step_kp : g_kp;
+  int32_t kd = testing ? g_step_kd : g_kd;
+  int32_t omega = clamp_sym((kp * (control_e / 10)) / 100 - (kd * rate_c) / 100, 400000);
   /* dv = ω[mdps] × (B/2) × π / 180000 ≈ (ω / 10) × (HALF_TRACK × 17453 / 100) / 1000000；取负：e > 0 左转。 */
   int32_t dv = -((omega / 10) * (CHASSIS_HALF_TRACK_MM * 17453 / 100)) / 1000000;
 
@@ -269,10 +351,21 @@ void HeadingHold_Task(void)
   {
     int32_t abs_e = e < 0 ? -e : e;
     g_base = (int16_t)Chassis_Base(g_cruise, (HEADING_SLOW_PER_DEG * abs_e) / 1000);
-    driven = Chassis_Drive(g_base, dv);
+    if (testing)
+    {
+      int16_t floor = g_step_floor < g_cruise ? g_step_floor : g_cruise;
+      if (g_base < floor) { g_base = floor; }
+      driven = Chassis_DriveWithStep(g_base, dv, g_step_slew);
+      g_step.yaw_01deg = (int16_t)(wrap_mdeg(yaw - g_start_yaw_mdeg) / 100);
+      g_step.rate_01dps = (int16_t)(rate / 100);
+      g_step.dv_mmps = (int16_t)Chassis_Dv();
+      g_step.base_mmps = g_base;
+    }
+    else { driven = Chassis_Drive(g_base, dv); }
   }
   if (!driven)
   {
+    if (testing) { finish_step(STEP_FAULT); return; }
     g_state = HEADING_HOLD_FAULT;
   }
 }

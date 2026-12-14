@@ -26,6 +26,20 @@ typedef struct
   uint8_t state;        /* HeadingHold_State */
 } HeadingHold_Status;
 
+typedef struct
+{
+  uint16_t elapsed_ms;
+  int16_t target_01deg, yaw_01deg, rate_01dps, dv_mmps, base_mmps;
+  uint8_t state; /* 0空闲，1直行，2阶跃，3结束，4取消，5故障 */
+} HeadingStep_Status;
+
+/* 专用阶跃参数只保存在 RAM，独立于正式航向控制。 */
+bool HeadingStep_Start(int32_t cruise_mmps, int32_t angle_deg);
+bool HeadingStep_Active(void);
+bool HeadingStep_SetGains(int32_t kp_milli, int32_t kd_milli);
+bool HeadingStep_SetLimits(int32_t step_mmps, int32_t floor_mmps);
+const HeadingStep_Status *HeadingStep_StatusView(void);
+
 /* 前台启动陀螺仪航向闭环（无限时，需先完成上电 2 s 静止校准）；rel_deg 范围 -180..180。 */
 bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg);
 /* 前台连续接管：先释放原外环，保留PI、底盘差速及当前轮速目标，下一控制拍更新。
