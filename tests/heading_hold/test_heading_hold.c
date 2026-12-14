@@ -294,6 +294,26 @@ static void test_switch_relative_target_without_restart(void)
   assert(!HeadingHold_SetRelativeTarget(0));
 }
 
+static void test_absolute_target_preserves_control_phase(void)
+{
+  reset_env();
+  g_att.yaw_deg = 170.0f;
+  assert(HeadingHold_Start(600, 0));
+  g_tick += 4U;
+  g_att.timestamp_ms = g_tick;
+  int32_t left = g_motor_target[0], right = g_motor_target[1];
+  assert(!HeadingHold_SetAbsoluteTarget(180001));
+  assert(HeadingHold_SetAbsoluteTarget(-170000));
+  assert(status().error_01deg == 200);
+  assert(g_motor_target[0] == left && g_motor_target[1] == right && g_stop_all_calls == 0U);
+  ++g_tick;
+  g_att.timestamp_ms = g_tick;
+  HeadingHold_Task(); /* 原来的第5ms就执行，没有从切目标时重新等待5ms。 */
+  assert(g_motor_target[0] < g_motor_target[1]);
+  assert(HeadingHold_StartTurn(360));
+  assert(!HeadingHold_SetAbsoluteTarget(0));
+}
+
 int main(void)
 {
   test_uncalibrated_and_bounds();
@@ -307,6 +327,7 @@ int main(void)
   test_relative_turn_and_wrap(1, 1080);
   test_turn_failure_and_transitions();
   test_switch_relative_target_without_restart();
+  test_absolute_target_preserves_control_phase();
   printf("heading_hold host tests passed\n");
   return 0;
 }

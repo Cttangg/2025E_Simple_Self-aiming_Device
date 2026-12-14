@@ -13,7 +13,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Task app compilation failed' }
 & $taskExe
 if ($LASTEXITCODE -ne 0) { throw 'Task app tests failed' }
 $q1Exe = Join-Path $taskBuild 'test_question1.exe'
-$q1Sources = @('tests/task_app/test_question1.c','Core/Lib/task_app/task_app.c','Core/Lib/task_app/questions.c','Core/Lib/heading_hold/heading_hold.c','Core/Lib/chassis/chassis.c') | ForEach-Object { Join-Path $taskRoot $_ }
+$q1Sources = @('tests/task_app/test_question1.c','Core/Lib/task_app/task_app.c','Core/Lib/task_app/questions.c','Core/Lib/heading_hold/heading_hold.c','Core/Lib/chassis/chassis.c','Core/Lib/line_track/line_track.c') | ForEach-Object { Join-Path $taskRoot $_ }
 & gcc @taskFlags @q1Sources -o $q1Exe
 if ($LASTEXITCODE -ne 0) { throw 'Q1 compilation failed' }
 & $q1Exe

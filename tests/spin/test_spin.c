@@ -10,6 +10,7 @@
 #include "icm45686.h"
 #include "imu_attitude.h"
 #include "display.h"
+#include "task_app.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +24,7 @@ static unsigned samples, writes;
 static Motor_Binding bindings[2] = {{.encoder_sign=1}, {.encoder_sign=1}};
 static char rx[512], tx[50000];
 static unsigned rx_len, rx_pos, tx_len;
+static uint8_t task_state;
 uint32_t HAL_GetTick(void) { return samples / 2U; }
 uint32_t HAL_RCC_GetPCLK2Freq(void) { return 72000000U; }
 void HAL_NVIC_ClearPendingIRQ(int irq) { (void)irq; }
@@ -39,6 +41,7 @@ bool ImuAttitude_GetLatest(ImuAttitude_Sample *s) { (void)s; return false; }
 void Display_OnKeyPressed(Key_Id key) { (void)key; }
 void TaskApp_OnKeyEvent(const Key_Event *event) { (void)event; }
 void TaskApp_Release(void) {}
+void TaskApp_GetStatus(TaskApp_Status *out) { memset(out, 0, sizeof(*out)); out->state = task_state; }
 void TaskApp_ManualIndicators(void) {}
 void LED_Set(bool v) { (void)v; }
 void Buzzer_Set(bool v) { (void)v; }
@@ -115,6 +118,14 @@ static void command(const char *s)
 int main(int argc, char **argv)
 {
   assert(Motor_Init()==MOTOR_OK); DebugSerial_Init();
+  /* 上层活动时三种阶跃入口均不能启动底层测试。 */
+  task_state = TASK_APP_RUNNING;
+  command("spin_step 0 1000 256\n");
+  command("wheel1_step 0 1000 256\n");
+  command("wheel2_step 0 1000 256\n");
+  assert(info().state == MOTOR_SPIN_IDLE);
+  stopped();
+  task_state = TASK_APP_IDLE;
   assert(Motor_SetOutput(MOTOR_1,100)==MOTOR_ERR_PARAM);
   assert(Motor_SetSpeed(MOTOR_2,1000)==MOTOR_ERR_PARAM);
   assert(MotorSpin_Start(1000,-1000,300)==MOTOR_ERR_PARAM);

@@ -17,6 +17,7 @@
 #include "ac_test.h"
 #include "ac_test_config.h"
 #include "q2_probe_config.h"
+#include "bd_test_config.h"
 #include "icm45686.h"
 #include "indicator.h"
 #include "display.h"
@@ -96,6 +97,31 @@ static bool read_integer(char **cursor, int32_t *out)
   *cursor = p;
   return true;
 }
+/* 上层持有控制权时，底层调试不得改写电机、内环参数或声光提示。 */
+static bool reject_driver_command(const char *cmd)
+{
+  if (strcmp(cmd, "motor") != 0 && strcmp(cmd, "speed") != 0 &&
+      strcmp(cmd, "pi") != 0 && strcmp(cmd, "accel") != 0 &&
+      strcmp(cmd, "led") != 0 && strcmp(cmd, "buzzer") != 0 &&
+      strcmp(cmd, "spin_step") != 0 && strcmp(cmd, "wheel1_step") != 0 &&
+      strcmp(cmd, "wheel2_step") != 0)
+  {
+    return false;
+  }
+
+  TaskApp_Status task;
+  TaskApp_GetStatus(&task);
+  if (task.state == TASK_APP_STARTING || task.state == TASK_APP_RUNNING ||
+      task.state == TASK_APP_COMPLETING || task.state == TASK_APP_CANCELLING)
+  {
+    return true;
+  }
+  HeadingHold_Status heading;
+  LineTrack_Status line;
+  HeadingHold_GetStatus(&heading);
+  LineTrack_GetStatus(&line);
+  return heading.state == HEADING_HOLD_RUNNING || line.state == LINE_TRACK_RUNNING;
+}
 static void command(void)
 {
   char *cmd = g_command;
@@ -139,6 +165,19 @@ static void command(void)
     count++;
   }
 
+  if (reject_driver_command(cmd))
+  {
+    return;
+  }
+
+  if ((count <= 2U && strcmp(cmd, "bdtest") == 0) ||
+      (count <= 3U && strcmp(cmd, "bdfix") == 0))
+  {
+    if (AcTest_StartBDTest(count >= 1U ? values[0] : BD_TEST_CRUISE_MMPS,
+        count >= 2U ? values[1] : BD_TEST_REL_DEG, strcmp(cmd, "bdfix") == 0,
+        count == 3U ? values[2] : BD_TEST_CORRECTION_REL_DEG)) { TaskApp_Release(); }
+    return;
+  }
   if (count <= 1U && strcmp(cmd, "q2test") == 0)
   {
     if (AcTest_StartQ2Probe(count == 1U ? values[0] : Q2_PROBE_CRUISE_MMPS)) { TaskApp_Release(); }

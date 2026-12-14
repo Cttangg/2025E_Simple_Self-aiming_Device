@@ -56,14 +56,15 @@ static bool read_attitude(int32_t *yaw_mdeg, int32_t *rate_mdps, uint32_t *ts_ms
   return true;
 }
 
-bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg)
+static bool start(int32_t cruise_mmps, int32_t angle_mdeg, int32_t initial_base_mmps, bool takeover)
 {
   int32_t yaw;
   int32_t rate;
   uint32_t ts;
 
   if (cruise_mmps < CHASSIS_CRUISE_MIN_MMPS || cruise_mmps > CHASSIS_CRUISE_MAX_MMPS ||
-      rel_deg < -180 || rel_deg > 180)
+      angle_mdeg < -180000 || angle_mdeg > 180000 ||
+      initial_base_mmps <= 0 || initial_base_mmps > cruise_mmps)
   {
     return false;
   }
@@ -75,37 +76,57 @@ bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg)
   g_cruise = (int16_t)cruise_mmps;
   g_start_yaw_mdeg = yaw;
   g_turning = false;
-  g_target_mdeg = wrap_mdeg(yaw + rel_deg * 1000);
-  g_err_mdeg = wrap_mdeg(rel_deg * 1000);
+  g_target_mdeg = wrap_mdeg(takeover ? angle_mdeg : yaw + angle_mdeg);
+  g_err_mdeg = wrap_mdeg(g_target_mdeg - yaw);
   g_rate_mdps = rate;
-  g_base = (int16_t)cruise_mmps;
+  g_base = (int16_t)initial_base_mmps;
   g_sample_ts = ts;
   g_last_ms = HAL_GetTick();
 
-  Chassis_Reset();
-  if (!Chassis_Drive(cruise_mmps, 0))
+  if (!takeover)
   {
-    g_state = HEADING_HOLD_FAULT;
-    return false;
+    Chassis_Reset();
+    if (!Chassis_Drive(cruise_mmps, 0))
+    {
+      g_state = HEADING_HOLD_FAULT;
+      return false;
+    }
   }
   g_state = HEADING_HOLD_RUNNING;
   return true;
 }
 
-bool HeadingHold_SetRelativeTarget(int32_t rel_deg)
+bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg)
+{
+  if (rel_deg < -180 || rel_deg > 180) { return false; }
+  return start(cruise_mmps, rel_deg * 1000, cruise_mmps, false);
+}
+
+bool HeadingHold_TakeOver(int32_t cruise_mmps, int32_t target_mdeg, int32_t initial_base_mmps)
+{
+  return start(cruise_mmps, target_mdeg, initial_base_mmps, true);
+}
+
+bool HeadingHold_SetAbsoluteTarget(int32_t target_mdeg)
 {
   int32_t yaw, rate;
   uint32_t ts;
-  if (g_state != HEADING_HOLD_RUNNING || g_turning || rel_deg < -180 || rel_deg > 180 ||
+  if (g_state != HEADING_HOLD_RUNNING || g_turning || target_mdeg < -180000 || target_mdeg > 180000 ||
       !read_attitude(&yaw, &rate, &ts))
   {
     return false;
   }
-  /* 相对本次Start的原始方向，切目标时保留速度PI、差速斜率状态和调度相位。 */
-  g_target_mdeg = wrap_mdeg(g_start_yaw_mdeg + rel_deg * 1000);
+  /* 只更新目标和误差，保留速度PI、底盘差速、采样时间戳及调度相位。 */
+  g_target_mdeg = wrap_mdeg(target_mdeg);
   g_err_mdeg = wrap_mdeg(g_target_mdeg - yaw);
   g_rate_mdps = rate;
   return true;
+}
+
+bool HeadingHold_SetRelativeTarget(int32_t rel_deg)
+{
+  if (rel_deg < -180 || rel_deg > 180) { return false; }
+  return HeadingHold_SetAbsoluteTarget(wrap_mdeg(g_start_yaw_mdeg + rel_deg * 1000));
 }
 
 bool HeadingHold_StartTurn(int32_t angle_deg)

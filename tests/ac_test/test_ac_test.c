@@ -1,6 +1,7 @@
 #include "ac_test.h"
 #include "ac_test_config.h"
 #include "q2_probe_config.h"
+#include "bd_test_config.h"
 #include "chassis.h"
 #include "heading_hold.h"
 #include "line_track.h"
@@ -12,6 +13,7 @@
 #include "key.h"
 #include "indicator.h"
 #include "display.h"
+#include "task_app.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,8 @@ static bool uart_busy;
 static unsigned key_forwarded;
 static unsigned displayed_task;
 static int32_t startup_acceleration = 2000;
+static TaskApp_Status task_status;
+static unsigned driver_calls;
 
 uint32_t HAL_GetTick(void) { return now; }
 uint8_t Grayscale_Read(void) { return gray; }
@@ -52,6 +56,7 @@ Motor_Result Motor_SetOutput(Motor_Id id, int16_t value)
 }
 Motor_Result Motor_SetSpeedGains(Motor_Id id, int32_t p, int32_t i)
 {
+  ++driver_calls;
   (void)id; (void)p; (void)i;
   return MOTOR_OK;
 }
@@ -85,9 +90,10 @@ void TaskApp_OnKeyEvent(const Key_Event *event)
   if (event->type == KEY_EVENT_PRESSED) { Display_OnKeyPressed((Key_Id)event->key); }
 }
 void TaskApp_Release(void) {}
-void TaskApp_ManualIndicators(void) {}
-void LED_Set(bool enabled) { (void)enabled; }
-void Buzzer_Set(bool enabled) { (void)enabled; }
+void TaskApp_GetStatus(TaskApp_Status *out) { *out = task_status; }
+void TaskApp_ManualIndicators(void) { ++driver_calls; }
+void LED_Set(bool enabled) { (void)enabled; ++driver_calls; }
+void Buzzer_Set(bool enabled) { (void)enabled; ++driver_calls; }
 Icm45686_Result Icm45686_GetLatest(Icm45686_Sample *out)
 {
   (void)out;
@@ -147,6 +153,8 @@ static void reset(void)
   tx_length = 0U;
   key_pending = uart_busy = false;
   key_forwarded = 0U;
+  memset(&task_status, 0, sizeof(task_status));
+  driver_calls = 0U;
   rx = NULL;
   DebugSerial_Init();
 }
@@ -248,15 +256,64 @@ static void test_serial_and_control_ownership(void)
   command("stop\n");
   command("ac 300 -39\n");
   command("speed 1 5000\n");
-  assert(status().state == AC_TEST_CANCELLED);
+  assert(status().state == AC_TEST_RUNNING);
   step(0U);
-  assert(targets[0] == 5000);
+  assert(targets[0] != 5000);
   command("stop\n");
   command("ac 300 -39\n");
   command("motor 1 100\n");
-  assert(status().state == AC_TEST_CANCELLED);
+  assert(status().state == AC_TEST_RUNNING);
   step(0U);
-  assert(targets[0] == 100);
+  assert(targets[0] != 100);
+}
+
+static void assert_driver_commands_rejected(void)
+{
+  int32_t left = targets[0], right = targets[1];
+  int32_t acceleration = startup_acceleration;
+  unsigned calls = driver_calls, previous_stops = stops;
+  command("motor 1 100\n");
+  command("speed 2 5000\n");
+  command("pi 1 200 2000\n");
+  command("accel 4000\n");
+  command("led 1\n");
+  command("buzzer 1\n");
+  assert(targets[0] == left && targets[1] == right);
+  assert(startup_acceleration == acceleration && driver_calls == calls);
+  assert(stops == previous_stops);
+}
+
+static void test_driver_command_guard(void)
+{
+  static const uint8_t protected_states[] = {
+    TASK_APP_STARTING, TASK_APP_RUNNING, TASK_APP_COMPLETING, TASK_APP_CANCELLING
+  };
+  reset();
+  for (unsigned i = 0U; i < sizeof(protected_states); ++i)
+  {
+    task_status.state = protected_states[i];
+    assert_driver_commands_rejected();
+    assert(task_status.state == protected_states[i]);
+    command("scope 5\n");
+    command("stop\n");
+    assert(stops == i + 1U); /* 停止命令仍然有效。 */
+  }
+  task_status.state = TASK_APP_READY;
+  command("motor 1 100\n");
+  command("speed 2 5000\n");
+  command("pi 1 200 2000\n");
+  command("led 1\n");
+  command("buzzer 1\n");
+  assert(targets[0] == 100 && targets[1] == 5000 && driver_calls == 5U);
+  command("stop\n");
+  command("head 300 0\n");
+  assert_driver_commands_rejected();
+  command("stop\n");
+  command("go 300\n");
+  assert_driver_commands_rejected();
+  command("stop\n");
+  command("speed 1 5000\n");
+  assert(targets[0] == 5000); /* 释放上层后可再次调试。 */
 }
 
 static void test_imu_command(void)
@@ -584,11 +641,158 @@ static void test_q2_probe_exits(void)
   assert(status().state == AC_TEST_CANCELLED && targets[0] == 0 && targets[1] == 0);
 }
 
+static void enter_bd(const char *cmd, float origin)
+{
+  reset();
+  attitude.yaw_deg = origin;
+  command(cmd);
+  assert(status().state == AC_TEST_CB_APPROACH);
+  assert(!AcTest_SetEntryTurnAngle(0));
+  assert_driver_commands_rejected();
+  step(0U);
+  assert(status().state == AC_TEST_CB_APPROACH);
+  step(0x10U);
+  step(0x10U);
+  assert(status().state == AC_TEST_CB_TRACKING);
+  attitude.yaw_deg = origin + 156.0f;
+  if (attitude.yaw_deg >= 180.0f) { attitude.yaw_deg -= 360.0f; }
+  attitude.yaw_rate_dps = 80.0f;
+  for (unsigned i = 0U; i < 6U; ++i) step(0x10U);
+  step(0U);
+  int32_t left = targets[0], right = targets[1], dv = Chassis_Dv();
+  step(0U);
+  assert(status().state == AC_TEST_RUNNING && stops == 0U);
+  assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv);
+  assert(status().heading.error_01deg == 610); /* 目标+217度，出弧+156度，继续左转61度。 */
+}
+
+static void test_bd_plain_and_mirror_correction(void)
+{
+  enter_bd("bdtest\n", 10.0f);
+  for (unsigned i = 0U; i < 20U; ++i) step(0U);
+  assert(targets[0] < targets[1]);
+  step(1U);
+  step(1U);
+  assert(status().state == AC_TEST_LINE_REACHED && stops == 1U);
+  assert(targets[0] == 0 && targets[1] == 0);
+
+  enter_bd("bdfix\n", 170.0f); /* 绝对目标跨界为+27度，不能以B出弧姿态重新置零。 */
+  attitude.yaw_deg = 27.0f;
+  attitude.yaw_rate_dps = 0.0f;
+  for (unsigned i = 0U; i < 6U; ++i) step(0U);
+  step(0x04U);
+  step(0x04U);
+  assert(status().state == AC_TEST_CORRECTING);
+  assert(status().heading.error_01deg == -570); /* 修正目标wrap(170+160)=-30度。 */
+  assert(status().line_elapsed_ms > 0U && stops == 0U);
+  for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
+  assert(status().state == AC_TEST_CORRECTING); /* 中间探头见黑，但还没转够20度。 */
+  attitude.yaw_deg = 7.0f; /* 从+27向右转20度；与AC修正方向相反。 */
+  for (unsigned i = 0U; i < 7U; ++i) step(0x04U);
+  assert(status().state == AC_TEST_TRACKING && stops == 0U);
+  for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
+  step(0U);
+  step(0U);
+  assert(status().state == AC_TEST_TRACK_COMPLETE && targets[0] == 0 && targets[1] == 0);
+}
+
+static void test_bd_parameters_and_protection(void)
+{
+  reset();
+  command("bdtest 600 -181\n");
+  command("bdfix 600 -143 181\n");
+  command("bdtest 600 -143 160\n");
+  assert(targets[0] == 0 && targets[1] == 0);
+  command("bdtest\n");
+  now += BD_TEST_ENTRY_TIMEOUT_MS;
+  attitude.timestamp_ms = now;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && stops == 1U);
+  reset();
+  command("bdfix\n");
+  step(0x04U);
+  step(0x04U);
+  now += BD_TEST_ARC_TIMEOUT_MS;
+  attitude.timestamp_ms = now;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  enter_bd("bdtest 600 -143\n", 10.0f);
+  now += BD_TEST_STRAIGHT_TIMEOUT_MS;
+  attitude.timestamp_ms = now;
+  AcTest_Task();
+  assert(status().state == AC_TEST_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("bdfix\n");
+  command("stop\n");
+  assert(status().state == AC_TEST_CANCELLED && targets[0] == 0 && targets[1] == 0);
+  reset();
+  command("bdfix\n");
+  step(0x04U);
+  step(0x04U);
+  attitude.heading_continuous = false;
+  step(0x04U);
+  assert(status().state == AC_TEST_FAULT && targets[0] == 0 && targets[1] == 0);
+
+  /* 可调BD目标与D点修正角，始终相对C点启动方向。 */
+  reset();
+  command("bdfix 600 -140 155\n");
+  step(0x04U);
+  step(0x04U);
+  attitude.yaw_deg = 166.0f;
+  for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
+  step(0U);
+  step(0U);
+  assert(status().heading.error_01deg == 640);
+  attitude.yaw_deg = -130.0f;
+  for (unsigned i = 0U; i < 6U; ++i) step(0U);
+  step(0x04U);
+  step(0x04U);
+  assert(status().state == AC_TEST_CORRECTING && status().heading.error_01deg == -650);
+  command("stop\n");
+  assert(status().state == AC_TEST_CANCELLED);
+}
+
+static void test_bd_uses_ac_exit_for_each_middle_pin(void)
+{
+  for (unsigned pin = 2U; pin <= 5U; ++pin)
+  {
+    enter_bd("bdfix 600 -143 160\n", 10.0f);
+    attitude.yaw_deg = -133.0f;
+    attitude.yaw_rate_dps = 0.0f;
+    for (unsigned i = 0U; i < 6U; ++i) step(0U);
+    step(0x80U);
+    step(0x80U);
+    assert(status().state == AC_TEST_CORRECTING);
+    attitude.yaw_deg = -128.0f; /* 反向左转不满足镜像右转门槛。 */
+    for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
+    assert(status().state == AC_TEST_CORRECTING);
+    attitude.yaw_deg = -151.0f; /* 右转18度，中间位见黑仍不能接管。 */
+    for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
+    assert(status().state == AC_TEST_CORRECTING);
+    for (unsigned i = 0U; i < 3U; ++i) step(0x80U);
+    attitude.yaw_deg = -153.0f; /* 右转20度，但侧边探头不能触发接管。 */
+    for (unsigned i = 0U; i < 7U; ++i) step(0x80U);
+    assert(status().state == AC_TEST_CORRECTING);
+    step((uint8_t)(1U << pin));
+    int32_t left = targets[0], right = targets[1], dv = Chassis_Dv();
+    step((uint8_t)(1U << pin));
+    assert(status().state == AC_TEST_TRACKING && stops == 0U);
+    assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv);
+    attitude.heading_continuous = false; /* 与acfix一致，接入灰度后不再依赖IMU。 */
+    for (unsigned i = 0U; i < 20U; ++i) step((uint8_t)(1U << pin));
+    assert(status().state == AC_TEST_TRACKING && targets[0] > 0 && targets[1] > 0);
+    step(0U);
+    step(0U);
+    assert(status().state == AC_TEST_TRACK_COMPLETE && targets[0] == 0 && targets[1] == 0);
+  }
+}
+
 int main(void)
 {
   test_start_and_capture();
   test_timeout_fault_and_wrap();
   test_serial_and_control_ownership();
+  test_driver_command_guard();
   test_imu_command();
   test_startup_telemetry();
   test_ac_correction();
@@ -598,6 +802,9 @@ int main(void)
   test_key_forwarding_with_uart_backpressure();
   test_q2_direct_probe();
   test_q2_probe_exits();
+  test_bd_plain_and_mirror_correction();
+  test_bd_parameters_and_protection();
+  test_bd_uses_ac_exit_for_each_middle_pin();
   puts("AC capture and serial integration tests passed");
   return 0;
 }

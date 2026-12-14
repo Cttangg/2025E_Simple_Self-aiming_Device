@@ -28,9 +28,15 @@ typedef struct
 
 /* 前台启动陀螺仪航向闭环（无限时，需先完成上电 2 s 静止校准）；rel_deg 范围 -180..180。 */
 bool HeadingHold_Start(int32_t cruise_mmps, int32_t rel_deg);
+/* 前台连续接管：先释放原外环，保留PI、底盘差速及当前轮速目标，下一控制拍更新。
+ * target_mdeg为IMU航向乘HEADING_YAW_SIGN后的绝对角，范围±180000毫度；
+ * initial_base_mmps为交接基速，范围(0, cruise_mmps]。 */
+bool HeadingHold_TakeOver(int32_t cruise_mmps, int32_t target_mdeg, int32_t initial_base_mmps);
 /* 前进行驶中只切换目标，角度相对本次Start时的方向，不相对切换瞬间。
  * 保留原巡航速度、速度PI和差速进度；不重新启动或清零IMU。 */
 bool HeadingHold_SetRelativeTarget(int32_t rel_deg);
+/* 同上，仅以绝对航向给定目标；单位、符号和范围与TakeOver的target_mdeg相同。 */
+bool HeadingHold_SetAbsoluteTarget(int32_t target_mdeg);
 /* 按现有IMU累计相对转角原地旋转，正数逆时针，负数顺时针。
  * angle_deg为非零整数，范围-1080..1080，达到目标后停止；不修改IMU算法。 */
 bool HeadingHold_StartTurn(int32_t angle_deg);

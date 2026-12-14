@@ -3,7 +3,8 @@
 
 #include <stdbool.h>
 
-/* Q1已实现，Q2～4入口留空：Start初始化并返回是否已实现/可启动；Task每轮前台调用一次，
+/* Q1～Q3已接入，Q4入口留空。
+ * Start初始化并返回是否可启动；Task每轮前台调用一次，
  * 禁止阻塞。Stop仅清理本题状态，电机停机由task_app统一负责。
  * 运行中调用TaskApp_NodeReached/Complete/Fault报告事件。 */
 bool Question1_Start(void);

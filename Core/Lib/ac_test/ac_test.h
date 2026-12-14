@@ -17,7 +17,9 @@ typedef enum
   AC_TEST_CORRECTING,
   AC_TEST_CORRECTED, /* 保留旧遥测编号；现改为中央探头触发后进入循迹。 */
   AC_TEST_TRACKING,
-  AC_TEST_TRACK_COMPLETE
+  AC_TEST_TRACK_COMPLETE,
+  AC_TEST_CB_APPROACH, /* 10：C点相对0度前进，等待进入CB黑线。 */
+  AC_TEST_CB_TRACKING  /* 11：CB循迹，全白后直接进入BD。 */
 } AcTest_State;
 
 typedef struct
@@ -43,6 +45,11 @@ bool AcTest_Start(int32_t cruise_mmps, int32_t rel_deg);
 bool AcTest_StartWithCorrection(int32_t cruise_mmps, int32_t rel_deg, int32_t correction_rel_deg);
 /* Q2单段探测：AB保持相对0度，表决见黑直接循迹，首次全白停止；不做修正。 */
 bool AcTest_StartQ2Probe(int32_t cruise_mmps);
+/* C点沿AB水平启动，以此建立唯一零点；CB出弧切至BD目标，不重新置零。
+ * correct=false时D点触线即停；true时再切修正目标、按acgate及中间四位接DA。
+ * 两个目标均相对C点启动方向，范围±180整数度。 */
+bool AcTest_StartBDTest(int32_t cruise_mmps, int32_t bd_rel_deg,
+                      bool correct, int32_t correction_rel_deg);
 /* RAM调参，整数度0..90，0关闭角度门槛；测试运行中拒绝修改，重启恢复配置值。 */
 bool AcTest_SetEntryTurnAngle(int32_t angle_deg);
 void AcTest_Task(void);

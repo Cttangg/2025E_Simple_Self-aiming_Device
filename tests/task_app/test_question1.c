@@ -2,6 +2,7 @@
 #include "task_app_config.h"
 #include "questions_config.h"
 #include "heading_hold.h"
+#include "line_track.h"
 #include "display.h"
 #include "imu_attitude.h"
 #include "motor.h"
@@ -38,7 +39,6 @@ void Motor_StopAll(void)
   ++motor_stops;
 }
 void AcTest_Release(void) {}
-void LineTrack_Stop(void) {}
 void Display_SetState(Display_State state) { screen = state; }
 void Display_SetPath(Display_Path value) { path = value; }
 void Display_SetTask(uint8_t question) { (void)question; }
@@ -174,12 +174,181 @@ static void test_initial_black_cancel_and_imu_failure(void)
   assert(status().state == TASK_APP_FAULT && targets[0] == 0 && targets[1] == 0);
 }
 
+static void q2_step(uint32_t ms)
+{
+  while (ms--)
+  {
+    ++now;
+    LineTrack_Tick1ms();
+    TaskApp_Task();
+    LineTrack_Task();
+    HeadingHold_Task();
+  }
+}
+
+static void start_q2(void)
+{
+  gray = 0U;
+  q2_step(3U); /* 清理表决历史。 */
+  click(KEY_ID_2);
+  click(KEY_ID_2);
+  q2_step(TASK_APP_START_MS - 1U);
+  assert(status().state == TASK_APP_STARTING && targets[0] == 0 && targets[1] == 0);
+  q2_step(1U);
+  assert(status().state == TASK_APP_RUNNING && path == DISPLAY_PATH_AB);
+}
+
+static void test_q2_full_route_and_absolute_heading(void)
+{
+  reset();
+  start_q2();
+  gray = 0x10U;
+  q2_step(2U);
+  assert(path == DISPLAY_PATH_BC && led && buzzer);
+  yaw = 81.0f - 156.3f;
+  q2_step(300U);
+  gray = 0U;
+  q2_step(1U);
+  int32_t left = targets[0], right = targets[1];
+  unsigned previous_stops = motor_stops, writes = speed_writes;
+  q2_step(1U);
+  assert(path == DISPLAY_PATH_CD && status().state == TASK_APP_RUNNING);
+  assert(targets[0] == left && targets[1] == right && speed_writes == writes);
+  assert(motor_stops == previous_stops); /* BC→CD交接不停车、不重置轮速目标。 */
+  HeadingHold_Status heading;
+  HeadingHold_GetStatus(&heading);
+  assert(heading.error_01deg >= -238 && heading.error_01deg <= -236);
+  q2_step(5U);
+  assert(targets[0] > targets[1]); /* CD目标为-99度，继续右转消除剩余误差。 */
+  yaw = -99.0f;
+  q2_step(100U);
+  gray = 0x08U;
+  q2_step(2U);
+  assert(path == DISPLAY_PATH_DA && status().state == TASK_APP_RUNNING);
+  q2_step(300U);
+  gray = 0U;
+  q2_step(2U);
+  assert(status().state == TASK_APP_COMPLETING && targets[0] == 0 && targets[1] == 0);
+  assert(led && buzzer);
+  q2_step(TASK_APP_COMPLETE_MS);
+  assert(status().state == TASK_APP_READY && !led && !buzzer);
+}
+
+static void test_q2_timeouts_cancel_and_imu_fault(void)
+{
+  reset();
+  yaw = -150.0f;
+  start_q2();
+  gray = 0x10U;
+  q2_step(2U);
+  yaw = 53.7f; /* 跨±180度右转156.3度，CD绝对目标应为+30度。 */
+  q2_step(10U);
+  gray = 0U;
+  q2_step(2U);
+  HeadingHold_Status heading;
+  HeadingHold_GetStatus(&heading);
+  assert(path == DISPLAY_PATH_CD && heading.error_01deg >= -238 && heading.error_01deg <= -236);
+  reset();
+  now = UINT32_MAX - 500U;
+  start_q2();
+  q2_step(QUESTION2_STRAIGHT_TIMEOUT_MS);
+  assert(status().error == TASK_APP_ERROR_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  start_q2();
+  gray = 0x10U;
+  q2_step(2U);
+  q2_step(QUESTION2_ARC_TIMEOUT_MS);
+  assert(status().error == TASK_APP_ERROR_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  start_q2();
+  gray = 0x10U;
+  q2_step(2U);
+  gray = 0U;
+  imu_valid = false;
+  q2_step(2U);
+  assert(status().state == TASK_APP_FAULT && targets[0] == 0 && targets[1] == 0);
+  reset();
+  start_q2();
+  click(KEY_ID_2);
+  q2_step(500U);
+  assert(status().state == TASK_APP_READY && targets[0] == 0 && targets[1] == 0);
+}
+
+static void start_q3(void)
+{
+  reset();
+  q2_step(3U);
+  click(KEY_ID_3);
+  click(KEY_ID_3);
+  q2_step(TASK_APP_START_MS - 1U);
+  assert(status().state == TASK_APP_STARTING && targets[0] == 0 && targets[1] == 0);
+  yaw = 170.0f;
+  q2_step(1U);
+  assert(status().state == TASK_APP_RUNNING && path == DISPLAY_PATH_AC);
+}
+
+static void test_q3_shared_origin(void)
+{
+  HeadingHold_Status h;
+  LineTrack_Status line;
+  start_q3();
+  unsigned before = motor_stops;
+  HeadingHold_GetStatus(&h);
+  assert(h.error_01deg == -370);
+  yaw = 133.0f;
+  gray = 0x04U;
+  q2_step(2U);
+  HeadingHold_GetStatus(&h);
+  assert(path == DISPLAY_PATH_CB && led && buzzer && h.error_01deg == 570);
+  yaw = 153.0f;
+  q2_step(10U);
+  LineTrack_GetStatus(&line);
+  assert(line.state == LINE_TRACK_RUNNING);
+  yaw = -34.0f; /* 相对A点+156度，BD目标+218度。 */
+  q2_step(200U);
+  gray = 0U;
+  q2_step(1U);
+  unsigned writes = speed_writes;
+  q2_step(1U);
+  HeadingHold_GetStatus(&h);
+  assert(path == DISPLAY_PATH_BD && led && buzzer && h.error_01deg == 620);
+  assert(speed_writes == writes && motor_stops == before);
+  yaw = 28.0f;
+  q2_step(200U);
+  gray = 0x20U;
+  q2_step(2U);
+  HeadingHold_GetStatus(&h);
+  assert(path == DISPLAY_PATH_DA && led && buzzer && h.error_01deg == -580);
+  yaw = 9.0f;
+  q2_step(10U);
+  LineTrack_GetStatus(&line);
+  assert(line.state != LINE_TRACK_RUNNING);
+  yaw = 8.0f;
+  q2_step(10U);
+  LineTrack_GetStatus(&line);
+  assert(line.state == LINE_TRACK_RUNNING && motor_stops == before);
+  gray = 0U;
+  q2_step(2U);
+  assert(status().state == TASK_APP_COMPLETING && led && buzzer);
+  assert(targets[0] == 0 && targets[1] == 0);
+  q2_step(TASK_APP_COMPLETE_MS);
+  assert(status().state == TASK_APP_READY && !led && !buzzer);
+
+  start_q3();
+  gray = 1U;
+  q2_step(2U + QUESTION3_CORRECTION_TIMEOUT_MS);
+  assert(status().error == TASK_APP_ERROR_TIMEOUT && targets[0] == 0 && targets[1] == 0);
+}
+
 int main(void)
 {
   test_wait_and_relative_zero();
   test_any_black_stops_without_filter_delay();
   test_timeout_and_arrival_priority();
   test_initial_black_cancel_and_imu_failure();
-  puts("Q1 integrated heading, 1s wait, immediate capture and timeout tests passed");
+  test_q2_full_route_and_absolute_heading();
+  test_q2_timeouts_cancel_and_imu_fault();
+  test_q3_shared_origin();
+  puts("Q1/Q2/Q3 integrated route, heading handoff, indication and timeout tests passed");
   return 0;
 }
