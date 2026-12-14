@@ -309,8 +309,8 @@ static void test_q3_shared_origin(void)
   assert(path == DISPLAY_PATH_AC);
   q2_step(1U);
   HeadingHold_GetStatus(&h);
-  assert(path == DISPLAY_PATH_CB && led && buzzer && h.error_01deg == 570);
-  yaw = 153.0f;
+  assert(path == DISPLAY_PATH_CB && led && buzzer && h.error_01deg == 720);
+  yaw = 148.0f;
   q2_step(10U);
   LineTrack_GetStatus(&line);
   assert(line.state == LINE_TRACK_RUNNING);
@@ -338,12 +338,12 @@ static void test_q3_shared_origin(void)
   gray = 0x20U;
   q2_step(2U);
   HeadingHold_GetStatus(&h);
-  assert(path == DISPLAY_PATH_DA && led && buzzer && h.error_01deg == -580);
-  yaw = 9.0f;
+  assert(path == DISPLAY_PATH_DA && led && buzzer && h.error_01deg == -730);
+  yaw = 14.0f;
   q2_step(10U);
   LineTrack_GetStatus(&line);
   assert(line.state != LINE_TRACK_RUNNING);
-  yaw = 8.0f;
+  yaw = 13.0f;
   q2_step(10U);
   LineTrack_GetStatus(&line);
   assert(line.state == LINE_TRACK_RUNNING && motor_stops == before);
@@ -374,7 +374,7 @@ static void run_q4_laps(unsigned count)
     q2_step(QUESTION3_CAPTURE_GUARD_MS);
     gray = 4U;
     q2_step(2U);
-    yaw += 20.0f;
+    yaw += 15.0f;
     q2_step(20U);
     yaw = -123.0f;
     q2_step(200U);
@@ -385,7 +385,7 @@ static void run_q4_laps(unsigned count)
     q2_step(QUESTION3_CAPTURE_GUARD_MS);
     gray = 32U;
     q2_step(2U);
-    yaw = -81.0f;
+    yaw = -76.0f;
     q2_step(20U);
     yaw = 106.0f;
     q2_step(350U);
@@ -418,7 +418,8 @@ static void run_q4_laps(unsigned count)
       assert(e->bitmap == 4 && e->yaw_01deg == (i == 0U ? -370 : -380));
       assert(e->error_01deg == 0);
     }
-    if (e->phase == 2) { assert(e->yaw_01deg + e->error_01deg == 200); }
+    if (e->phase == 2) { assert(e->yaw_01deg + e->error_01deg == 350); }
+    if (e->phase == 5) { assert(e->yaw_01deg + e->error_01deg == -2150); }
     if (e->phase == 3) { assert(e->bitmap == 0 && e->last_black == 4 && e->yaw_01deg == 1560); }
     if (e->phase == 6) { assert(e->bitmap == 0 && e->last_black == 32 && e->yaw_01deg == 250); }
   }

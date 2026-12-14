@@ -155,7 +155,7 @@ static void step(uint8_t bits)
 static void reset(void)
 {
   AcTest_Release();
-  assert(AcTest_SetEntryTurnAngle(20));
+  assert(AcTest_SetEntryTurnAngle(AC_TEST_ENTRY_TURN_DEG));
   HeadingHold_Stop();
   LineTrack_Stop();
   memset(&attitude, 0, sizeof(attitude));
@@ -491,7 +491,7 @@ static void test_correction_exits(void)
   step(1U);
   step(1U);
   assert(status().state == AC_TEST_CORRECTING);
-  assert(status().heading.error_01deg == 570); /* 默认修正目标为出发10度+20度。 */
+  assert(status().heading.error_01deg == 720); /* 默认修正目标为出发10度+35度。 */
   command("stop\n");
 }
 
@@ -540,6 +540,7 @@ static void test_entry_angle_gate(void)
   for (unsigned n = 0U; n < sizeof(cases) / sizeof(cases[0]); ++n)
   {
     reset();
+    command("acgate 20\n"); /* 保留旧门槛的跨界回归测试。 */
     attitude.yaw_deg = cases[n].start;
     assert(AcTest_StartWithCorrection(600, 0, cases[n].target));
     step(8U);
@@ -698,11 +699,11 @@ static void test_bd_plain_and_mirror_correction(void)
   step(0x04U);
   step(0x04U);
   assert(status().state == AC_TEST_CORRECTING);
-  assert(status().heading.error_01deg == -570); /* 修正目标wrap(170+160)=-30度。 */
+  assert(status().heading.error_01deg == -720); /* 修正目标wrap(170+145)=-45度。 */
   assert(status().line_elapsed_ms > 0U && stops == 0U);
   for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
-  assert(status().state == AC_TEST_CORRECTING); /* 中间探头见黑，但还没转够20度。 */
-  attitude.yaw_deg = 7.0f; /* 从+27向右转20度；与AC修正方向相反。 */
+  assert(status().state == AC_TEST_CORRECTING); /* 中间探头见黑，但还没转够15度。 */
+  attitude.yaw_deg = 12.0f; /* 从+27向右转15度；与AC修正方向相反。 */
   for (unsigned i = 0U; i < 7U; ++i) step(0x04U);
   assert(status().state == AC_TEST_TRACKING && stops == 0U);
   for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
@@ -781,11 +782,11 @@ static void test_bd_uses_ac_exit_for_each_middle_pin(void)
     attitude.yaw_deg = -128.0f; /* 反向左转不满足镜像右转门槛。 */
     for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
     assert(status().state == AC_TEST_CORRECTING);
-    attitude.yaw_deg = -151.0f; /* 右转18度，中间位见黑仍不能接管。 */
+    attitude.yaw_deg = -147.0f; /* 右转14度，中间位见黑仍不能接管。 */
     for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
     assert(status().state == AC_TEST_CORRECTING);
     for (unsigned i = 0U; i < 3U; ++i) step(0x80U);
-    attitude.yaw_deg = -153.0f; /* 右转20度，但侧边探头不能触发接管。 */
+    attitude.yaw_deg = -148.0f; /* 右转15度，但侧边探头不能触发接管。 */
     for (unsigned i = 0U; i < 7U; ++i) step(0x80U);
     assert(status().state == AC_TEST_CORRECTING);
     step((uint8_t)(1U << pin));

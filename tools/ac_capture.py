@@ -1,4 +1,4 @@
-"""AC入线采集：每轮仅启动一次，默认20度门槛；支持旧capture.json离线分析。"""
+"""AC入线采集：每轮仅启动一次，默认15度门槛；支持旧capture.json离线分析。"""
 import argparse
 import csv
 from datetime import datetime
@@ -307,10 +307,10 @@ def run_once(args, folder):
 def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
   ap.add_argument("--port", default="COM19")
-  ap.add_argument("--gate", type=int, default=20)
+  ap.add_argument("--gate", type=int, help="接管门槛，采集默认15度，无门槛记录的旧数据默认20度")
   ap.add_argument("--speed", type=int, default=600)
   ap.add_argument("--angle", type=int, default=-37)
-  ap.add_argument("--correction", type=int, default=20)
+  ap.add_argument("--correction", type=int, default=35)
   ap.add_argument("--runs", type=int, default=1, help="每轮必须手动重新摆放并回车确认")
   ap.add_argument("--max-seconds", type=float, default=6, help="每轮主机运行上限，超时发送stop")
   ap.add_argument("--label", default="", help="人工标注摆放或现场观察；不会据此推定成功")
@@ -318,6 +318,8 @@ def main():
   ap.add_argument("--out", type=Path, default=Path("build/ac_capture"))
   ap.add_argument("--replay", type=Path, help="仅离线分析capture.json，不打开串口")
   args = ap.parse_args()
+  if args.gate is None:
+    args.gate = 20 if args.replay else 15
   if not (0 <= args.gate <= 90 and 200 <= args.speed <= 800 and -180 <= args.angle <= 180 and
           -180 <= args.correction <= 180 and 1 <= args.runs <= 100 and 1 <= args.max_seconds <= 15):
     ap.error("参数范围：gate 0..90、speed 200..800、角度±180、runs 1..100、时限1..15秒")
