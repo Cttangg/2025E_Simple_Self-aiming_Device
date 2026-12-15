@@ -20,10 +20,10 @@ static int16_t g_correction_initial_error;
 static bool g_correct_after_line;
 static bool g_q2_probe;
 static int32_t g_probe_prev_yaw_mdeg, g_probe_yaw_mdeg;
-static bool g_bd_test;
-static int16_t g_bd_rel_deg;
-static int32_t g_bd_origin_mdeg;
-static uint32_t g_bd_phase_ms;
+static bool g_arc_start, g_ac2;
+static int16_t g_arc_rel_deg;
+static int32_t g_arc_origin_mdeg;
+static uint32_t g_arc_phase_ms;
 
 static int32_t wrap_mdeg(int32_t angle)
 {
@@ -77,7 +77,8 @@ static bool start(int32_t cruise_mmps, int32_t rel_deg, bool correct, int32_t co
   g_start_ms = HAL_GetTick();
   g_status = (AcTest_Status){0};
   g_q2_probe = false;
-  g_bd_test = false;
+  g_arc_start = false;
+  g_ac2 = false;
   g_correct_after_line = correct;
   g_correction_rel_deg = (int16_t)correction_rel_deg;
   g_cruise_mmps = (int16_t)cruise_mmps;
@@ -113,20 +114,21 @@ bool AcTest_StartQ2Probe(int32_t cruise_mmps)
   return true;
 }
 
-bool AcTest_StartBDTest(int32_t cruise_mmps, int32_t bd_rel_deg,
-                      bool correct, int32_t correction_rel_deg)
+bool AcTest_StartArc(AcTest_ArcRoute route, int32_t cruise_mmps, int32_t rel_deg,
+                     int32_t correction_rel_deg)
 {
   int32_t yaw;
   int16_t rate;
-  if (bd_rel_deg < -180 || bd_rel_deg > 180 || !read_probe_attitude(&yaw, &rate) ||
-      !start(cruise_mmps, 0, correct, correction_rel_deg))
+  if (route > ARC_AC2_FIX || rel_deg < -180 || rel_deg > 180 || !read_probe_attitude(&yaw, &rate) ||
+      !start(cruise_mmps, 0, route != ARC_BD_TEST, correction_rel_deg))
   {
     return false;
   }
-  g_bd_test = true;
-  g_bd_origin_mdeg = yaw;
-  g_bd_rel_deg = (int16_t)bd_rel_deg;
-  g_bd_phase_ms = HAL_GetTick();
+  g_arc_start = true;
+  g_ac2 = route == ARC_AC2_FIX;
+  g_arc_origin_mdeg = yaw;
+  g_arc_rel_deg = (int16_t)rel_deg;
+  g_arc_phase_ms = HAL_GetTick();
   g_status.state = AC_TEST_CB_APPROACH;
   return true;
 }
@@ -152,7 +154,7 @@ void AcTest_Task(void)
   g_status.bitmap = line.bitmap;
   uint32_t now = HAL_GetTick();
   g_status.elapsed_ms = now - g_start_ms;
-  if (g_bd_test && (g_status.state == AC_TEST_CB_APPROACH ||
+  if (g_arc_start && (g_status.state == AC_TEST_CB_APPROACH ||
                     g_status.state == AC_TEST_CB_TRACKING))
   {
     int32_t yaw;
@@ -171,9 +173,9 @@ void AcTest_Task(void)
           return;
         }
         g_status.state = AC_TEST_CB_TRACKING;
-        g_bd_phase_ms = now;
+        g_arc_phase_ms = now;
       }
-      else if ((uint32_t)(now - g_bd_phase_ms) >= BD_TEST_ENTRY_TIMEOUT_MS)
+      else if ((uint32_t)(now - g_arc_phase_ms) >= BD_TEST_ENTRY_TIMEOUT_MS)
       {
         finish(AC_TEST_TIMEOUT);
       }
@@ -181,9 +183,9 @@ void AcTest_Task(void)
     }
     if (g_status.state == AC_TEST_CB_TRACKING)
     {
-      /* scope7在CB阶段显示距离BD目标的误差、实时角速度及循迹输出。 */
+      /* scope7在首弧显示距离对角线目标的误差、实时角速度及循迹输出。 */
       g_status.heading.error_01deg = (int16_t)(wrap_mdeg(
-          g_bd_origin_mdeg + g_bd_rel_deg * 1000 - yaw) / 100);
+          g_arc_origin_mdeg + g_arc_rel_deg * 1000 - yaw) / 100);
       g_status.heading.rate_01dps = rate;
       g_status.heading.base_mmps = line.base_mmps;
       g_status.heading.dv_mmps = line.dv_mmps;
@@ -192,16 +194,16 @@ void AcTest_Task(void)
       {
         LineTrack_Stop();
         if (!HeadingHold_TakeOver(g_cruise_mmps,
-            wrap_mdeg(g_bd_origin_mdeg + g_bd_rel_deg * 1000), line.base_mmps))
+            wrap_mdeg(g_arc_origin_mdeg + g_arc_rel_deg * 1000), line.base_mmps))
         {
           finish(AC_TEST_FAULT);
           return;
         }
         g_status.state = AC_TEST_RUNNING;
-        g_bd_phase_ms = now;
+        g_arc_phase_ms = now;
         HeadingHold_GetStatus(&g_status.heading);
       }
-      else if ((uint32_t)(now - g_bd_phase_ms) >= BD_TEST_ARC_TIMEOUT_MS)
+      else if ((uint32_t)(now - g_arc_phase_ms) >= BD_TEST_ARC_TIMEOUT_MS)
       {
         finish(AC_TEST_TIMEOUT);
       }
@@ -241,14 +243,16 @@ void AcTest_Task(void)
     {
       finish(AC_TEST_TIMEOUT);
     }
-    else if (g_bd_test && (uint32_t)(now - g_bd_phase_ms) >= BD_TEST_ARC_TIMEOUT_MS)
+    else if (g_arc_start && (uint32_t)(now - g_arc_phase_ms) >= BD_TEST_ARC_TIMEOUT_MS)
     {
       finish(AC_TEST_TIMEOUT);
     }
     return;
   }
-  /* 复用始终运行的1ms灰度表决，无起步盲区，也不要求全黑才停止。 */
-  if (g_status.state == AC_TEST_RUNNING && !Grayscale_IsAllWhite(g_status.bitmap))
+  /* 仅两条出弧修正试验忽略对角线开始时的残留黑线，普通 bdtest 仍然触线即停。 */
+  bool guarded = g_arc_start && g_correct_after_line &&
+                 (uint32_t)(now - g_arc_phase_ms) < ARC_TEST_CAPTURE_GUARD_MS;
+  if (g_status.state == AC_TEST_RUNNING && !guarded && !Grayscale_IsAllWhite(g_status.bitmap))
   {
     g_status.line_elapsed_ms = g_status.elapsed_ms;
     if (g_q2_probe)
@@ -276,13 +280,13 @@ void AcTest_Task(void)
       return;
     }
     bool target_set;
-    if (g_bd_test)
+    if (g_arc_start)
     {
-      /* 与acfix一样只切目标、不重置控制节拍；绝对目标继续使用C点参考。 */
-      target_set = HeadingHold_SetAbsoluteTarget(
-          wrap_mdeg(g_bd_origin_mdeg + g_correction_rel_deg * 1000));
+      /* 使用本次首弧起点的航向，不能用出弧时的航向重新置零。 */
+      target_set = HeadingHold_SetTightAbsoluteTarget(
+          wrap_mdeg(g_arc_origin_mdeg + g_correction_rel_deg * 1000));
     }
-    else { target_set = HeadingHold_SetRelativeTarget(g_correction_rel_deg); }
+    else { target_set = HeadingHold_SetTightRelativeTarget(g_correction_rel_deg); }
     if (!target_set)
     {
       finish(AC_TEST_FAULT);
@@ -308,8 +312,8 @@ void AcTest_Task(void)
   }
   if (g_status.state == AC_TEST_RUNNING)
   {
-    uint32_t elapsed = g_bd_test ? now - g_bd_phase_ms : g_status.elapsed_ms;
-    uint32_t timeout = g_bd_test ? BD_TEST_STRAIGHT_TIMEOUT_MS :
+    uint32_t elapsed = g_arc_start ? now - g_arc_phase_ms : g_status.elapsed_ms;
+    uint32_t timeout = g_arc_start ? BD_TEST_STRAIGHT_TIMEOUT_MS :
         (g_q2_probe ? Q2_PROBE_STRAIGHT_TIMEOUT_MS : AC_TEST_TIMEOUT_MS);
     if (elapsed >= timeout)
     {
@@ -324,18 +328,20 @@ void AcTest_Task(void)
     finish(AC_TEST_TIMEOUT);
     return;
   }
-  if (TrackEntry_Ready(g_correction_initial_error, g_status.heading.error_01deg,
-                       g_entry_turn_01deg, g_status.bitmap))
+  int16_t gate = g_entry_turn_01deg;
+  bool right = g_arc_start && !g_ac2;
+  uint8_t mask = right ? TRACK_ENTRY_D_MASK : TRACK_ENTRY_C_MASK;
+  if (TrackEntry_Ready(g_correction_initial_error, g_status.heading.error_01deg, gate, g_status.bitmap, mask))
   {
     HeadingHold_Stop();
-    LineTrack_Entry entry = g_bd_test ? LINE_ENTRY_RIGHT : LINE_ENTRY_LEFT;
+    LineTrack_Entry entry = right ? LINE_ENTRY_RIGHT : LINE_ENTRY_LEFT;
     if (!LineTrack_TakeOver(g_cruise_mmps, g_status.heading.base_mmps, entry))
     {
       finish(AC_TEST_FAULT);
       return;
     }
     g_status.state = AC_TEST_TRACKING;
-    if (g_bd_test) { g_bd_phase_ms = now; }
+    if (g_arc_start) { g_arc_phase_ms = now; }
   }
 }
 

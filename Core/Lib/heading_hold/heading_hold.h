@@ -49,6 +49,9 @@ bool HeadingHold_TakeOver(int32_t cruise_mmps, int32_t target_mdeg, int32_t init
 /* 前进行驶中只切换目标，角度相对本次Start时的方向，不相对切换瞬间。
  * 保留原巡航速度、速度PI和差速进度；不重新启动或清零IMU。 */
 bool HeadingHold_SetRelativeTarget(int32_t rel_deg);
+/* C/D 入弧修正，降低本段基速和内轮下限。切换目标或重新启动时恢复。 */
+bool HeadingHold_SetTightAbsoluteTarget(int32_t target_mdeg);
+bool HeadingHold_SetTightRelativeTarget(int32_t rel_deg);
 /* 同上，仅以绝对航向给定目标；单位、符号和范围与TakeOver的target_mdeg相同。 */
 bool HeadingHold_SetAbsoluteTarget(int32_t target_mdeg);
 /* 按现有IMU累计相对转角原地旋转，正数逆时针，负数顺时针。

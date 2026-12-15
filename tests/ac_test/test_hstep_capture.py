@@ -16,6 +16,13 @@ import hstep_capture as h
 CFG = dict(group="A", kp=8000, kd=200, step=20, floor=300, speed=600, angle=72)
 
 
+def stream_new():
+  return [
+    f"fw:{t},0,0,0,0,600,600,600,600,600,1" if t < 800 else
+    f"fw:{t},720,{min(730,t-800)},1000,-200,300,100,90,500,490,2"
+    for t in range(10,2800,10)] + ["fw:2800,720,730,0,0,0,0,0,0,0,3"]
+
+
 def stream(sign=1):
   lines = ["fw:1500,720,700,0,0,0,0,0,0,0,3"]
   for t in range(10, 1500, 10):
@@ -56,7 +63,7 @@ class Port:
         raise OSError("模拟蓝牙断联")
       if self.issue == "interrupt":
         raise KeyboardInterrupt()
-      lines = stream()
+      lines = stream_new()
       if self.issue == "cancel":
         lines = lines[:4] + ["fw:35,0,0,0,0,0,0,0,0,0,4"]
       elif self.issue == "gap":
@@ -97,7 +104,7 @@ class TestStep(unittest.TestCase):
           self.assertEqual(port.sent[4:7], list(h.commands(CFG)))
           self.assertEqual(report["t30_ms"], 300)
           self.assertEqual(report["overshoot_deg"], 1)
-          self.assertEqual(report["frames"], 150)
+          self.assertEqual(report["frames"], 280)
           self.assertEqual(report["max_gap_ms"], 10)
           self.assertEqual(h.analyze(json.loads((folder / "capture.json").read_text(encoding="utf-8")))[0], report)
           with patch.object(sys, "argv", ["script", "--out", tmp, "--replay", str(folder / "capture.json")]), \
@@ -113,6 +120,25 @@ class TestStep(unittest.TestCase):
     self.assertEqual(report["t45_ms"], 450)
     self.assertAlmostEqual(samples[60][-1], 286.48)
     data["config"]["angle"] = 72
+    self.assertFalse(h.analyze(data)[0]["valid"])
+
+  def test_braking_tail_excluded(self):
+    rows = [dict(phase="run", line=line) for line in stream_new()]
+    data = dict(config=dict(CFG, switch_ms=800, end_ms=2800), records=rows, stopped=True, error="")
+    base = h.analyze(data)[0]
+    for row in rows:
+      v = row["line"].split(",")
+      if int(v[0][3:]) >= 2700:
+        v[2], v[3] = "1200", "2000"
+        row["line"] = ",".join(v)
+    report, samples = h.analyze(data)
+    self.assertTrue(report["valid"])
+    self.assertEqual(report["evaluated_until_ms"], 2690)
+    for k in h.METRICS:
+      self.assertEqual(report[k], base[k])
+    self.assertEqual(samples[-1][2], 120)
+    data["config"].pop("switch_ms")
+    data["config"].pop("end_ms")
     self.assertFalse(h.analyze(data)[0]["valid"])
 
   def test_plan(self):

@@ -155,7 +155,6 @@ static void step(uint8_t bits)
 static void reset(void)
 {
   AcTest_Release();
-  assert(AcTest_SetEntryTurnAngle(AC_TEST_ENTRY_TURN_DEG));
   HeadingHold_Stop();
   LineTrack_Stop();
   memset(&attitude, 0, sizeof(attitude));
@@ -347,22 +346,22 @@ static void test_heading_step(void)
   command("head 400 0\n");
   command("hstep 600 -72\n");
   command("hstepcfg 40 350\n");
-  for (unsigned i = 0; i < 499; ++i) { step(0xff); }
+  for (unsigned i = 0; i < 799; ++i) { step(0xff); }
   const HeadingStep_Status *s = HeadingStep_StatusView();
   assert(s->state == 1 && s->target_01deg == 0 && s->base_mmps == 600);
   step(0xff);
   DebugSerial_Task();
-  assert(strstr(tx, "fw:500,720,0,0,-20,300,280,0,320,0,2\n"));
-  for (unsigned i = 0; i < 999; ++i) { step(0); }
-  assert(s->state == 2 && s->dv_mmps == -200);
+  assert(strstr(tx, "fw:800,720,0,0,-20,350,330,0,370,0,2\n"));
+  for (unsigned i = 0; i < 1999; ++i) { step(0); }
+  assert(s->state == 2 && s->dv_mmps == -250);
   step(0);
-  assert(s->state == 3 && s->elapsed_ms == 1500 && !targets[0] && !targets[1]);
+  assert(s->state == 3 && s->elapsed_ms == 2800 && !targets[0] && !targets[1]);
 
   command("hstepcfg 40 350\n");
   command("hstepcfg 61 400\n");
   command("hsteppd 10000 200\n");
   command("hstep 600 -72\n");
-  for (unsigned i = 0; i < 500; ++i) { step(0); }
+  for (unsigned i = 0; i < 800; ++i) { step(0); }
   assert(s->target_01deg == -720 && s->dv_mmps == 40 && s->base_mmps == 350);
   for (unsigned i = 0; i < 50; ++i) { step(0); }
   assert(s->dv_mmps == 250);
@@ -382,10 +381,14 @@ static void test_heading_step(void)
   for (unsigned i = 0; i < 25; ++i) { step(0); }
   HeadingHold_Status h;
   HeadingHold_GetStatus(&h);
-  assert(h.dv_mmps == -55 && h.base_mmps == 500);
+  assert(h.dv_mmps == -83 && h.base_mmps == 500);
   command("stop\n");
   command("hstepcfg 20 300\n");
   command("hsteppd 8000 200\n");
+  command("hstep 600 72\n");
+  for (unsigned i = 0; i < 870; ++i) { step(0); }
+  assert(s->base_mmps == 300 && s->dv_mmps == -200);
+  command("stop\n");
 }
 
 static void test_imu_command(void)
@@ -464,13 +467,13 @@ static void test_ac_correction(void)
   attitude.yaw_rate_dps = 100.0f;
   for (unsigned i = 0U; i < 10U; ++i) step(0U);
   assert(status().state == AC_TEST_CORRECTING); /* 航向到位不再作为退出条件。 */
-  step(8U);
-  assert(status().state == AC_TEST_CORRECTING); /* 单拍中央探头毛刺不接管。 */
+  step(4U);
+  assert(status().state == AC_TEST_CORRECTING); /* 单拍接管探头毛刺不接管。 */
   step(0U);
   step(0U);
-  step(8U);
+  step(4U);
   int32_t left = targets[0], right = targets[1], dv = Chassis_Dv();
-  step(8U);
+  step(4U);
   assert(status().state == AC_TEST_TRACKING);
   assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv && stops == 0U);
   HeadingHold_Status heading;
@@ -478,11 +481,11 @@ static void test_ac_correction(void)
   assert(heading.state == HEADING_HOLD_IDLE);
   assert(!AcTest_Start(600, -37));
   attitude.heading_continuous = false; /* 接管后不再依赖IMU航向。 */
-  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  for (unsigned i = 0U; i < 10U; ++i) step(4U);
   assert(status().state == AC_TEST_TRACKING && targets[0] > 0 && targets[1] > 0);
   LineTrack_Status line_status;
   LineTrack_GetStatus(&line_status);
-  assert(line_status.state == LINE_TRACK_RUNNING && line_status.base_mmps == 580);
+  assert(line_status.state == LINE_TRACK_RUNNING && line_status.base_mmps == 540);
   uint32_t correction_ms = status().correction_elapsed_ms;
   step(0U);
   assert(status().state == AC_TEST_TRACKING); /* 表决仍见黑，不因原始单拍全白停车。 */
@@ -510,11 +513,12 @@ static void test_correction_exits(void)
   reset();
   command("acfix 600 -37 0\n");
   enter_correction();
-  attitude.yaw_deg = -7.0f; /* 沿正向修正20度，允许PIN4接管。 */
-  for (unsigned i = 0U; i < 6U; ++i) step(4U);
-  step(16U);
-  step(16U);
-  assert(status().state == AC_TEST_TRACKING); /* PIN4单独见黑也能接管。 */
+  attitude.yaw_deg = 3.0f; /* 沿正向修正30度，允许PIN1接管。 */
+  for (unsigned i = 0U; i < 6U; ++i) step(0x18U);
+  assert(status().state == AC_TEST_CORRECTING); /* PIN3+PIN4 不触发。 */
+  step(2U);
+  step(2U);
+  assert(status().state == AC_TEST_TRACKING); /* PIN1单独见黑也能接管。 */
   command("stop\n");
   assert(status().state == AC_TEST_CANCELLED);
   LineTrack_Status line_status;
@@ -549,12 +553,21 @@ static void test_correction_exits(void)
   step(1U);
   assert(status().state == AC_TEST_CORRECTING);
   assert(status().heading.error_01deg == 720); /* 默认修正目标为出发10度+35度。 */
-  attitude.yaw_deg = -23.0f;
+  for (unsigned i = 0U; i < 80U; ++i) step(1U);
+  assert(status().heading.base_mmps == 300 && Chassis_Dv() == -250);
+  assert(targets[0] == 1714 && targets[1] == 18854); /* 50 / 550 mm/s */
+  attitude.yaw_deg = 2.0f; /* 29度 */
   for (unsigned i = 0U; i < 10U; ++i) step(0x04U);
   assert(status().state == AC_TEST_CORRECTING);
-  attitude.yaw_deg = -22.0f;
+  attitude.yaw_deg = 3.0f; /* 30度 */
   for (unsigned i = 0U; i < 10U; ++i) step(0x04U);
   assert(status().state == AC_TEST_TRACKING);
+  command("stop\n");
+  for (unsigned i = 0U; i < 3U; ++i) step(0U); /* 重新摆车后灰度全白。 */
+  command("acfix\n");
+  assert(status().state == AC_TEST_RUNNING);
+  for (unsigned i = 0U; i < 80U; ++i) step(0U);
+  assert(status().heading.base_mmps == 350 && Chassis_Dv() == 250);
   command("stop\n");
 }
 
@@ -573,7 +586,7 @@ static void test_key_forwarding_with_uart_backpressure(void)
   assert(strstr(tx, "key id=3 pressed") != NULL);
 }
 
-static void test_middle_four_entry(void)
+static void test_ac_entry_pins(void)
 {
   for (unsigned pin = 0U; pin < 8U; ++pin)
   {
@@ -583,16 +596,16 @@ static void test_middle_four_entry(void)
     for (unsigned i = 0U; i < 10U; ++i) step(0U);
     for (unsigned i = 0U; i < 10U; ++i) step((uint8_t)(1U << pin));
     assert(status().state == AC_TEST_CORRECTING); /* 门槛前即使中间探头见黑也不接管。 */
-    attitude.yaw_deg = -7.0f;
+    attitude.yaw_deg = 3.0f;
     for (unsigned i = 0U; i < 6U; ++i) step((uint8_t)(1U << pin));
-    assert(status().state == (pin >= 2U && pin <= 5U ? AC_TEST_TRACKING : AC_TEST_CORRECTING));
+    assert(status().state == (pin == 1U || pin == 2U ? AC_TEST_TRACKING : AC_TEST_CORRECTING));
     assert(stops == 0U);
   }
 }
 
 static void test_entry_angle_gate(void)
 {
-  /* 初次触线就在中央，保持中央持续见黑；无需先全白或先释放中央探头。 */
+  /* 初次触线就在接管区，保持接管探头持续见黑；无需先全白或先释放接管探头。 */
   const struct { float start, wrong, before, boundary; int32_t target; } cases[] =
   {
     {170.0f, 150.0f, -171.0f, -170.0f, 60},
@@ -606,18 +619,18 @@ static void test_entry_angle_gate(void)
     command("acgate 20\n"); /* 保留旧门槛的跨界回归测试。 */
     attitude.yaw_deg = cases[n].start;
     assert(AcTest_StartWithCorrection(600, 0, cases[n].target));
-    step(8U);
-    step(8U);
-    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    step(4U);
+    step(4U);
+    for (unsigned i = 0U; i < 10U; ++i) step(4U);
     assert(status().state == AC_TEST_CORRECTING); /* 尚未转动，不得跳过修正。 */
     attitude.yaw_deg = cases[n].wrong;
-    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    for (unsigned i = 0U; i < 10U; ++i) step(4U);
     assert(status().state == AC_TEST_CORRECTING); /* 反方向20度不算进度。 */
     attitude.yaw_deg = cases[n].before;
-    for (unsigned i = 0U; i < 10U; ++i) step(8U);
+    for (unsigned i = 0U; i < 10U; ++i) step(4U);
     assert(status().state == AC_TEST_CORRECTING); /* 正方向19度未达到门槛。 */
     attitude.yaw_deg = cases[n].boundary;
-    for (unsigned i = 0U; i < 6U; ++i) step(8U);
+    for (unsigned i = 0U; i < 6U; ++i) step(4U);
     assert(status().state == AC_TEST_TRACKING && stops == 0U);
   }
 
@@ -628,21 +641,21 @@ static void test_entry_angle_gate(void)
   command("acfix 600 -37 0\n");
   enter_correction();
   attitude.yaw_deg = -2.0f; /* 已转25度，但门槛为30度。 */
-  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  for (unsigned i = 0U; i < 10U; ++i) step(4U);
   assert(status().state == AC_TEST_CORRECTING);
   command("acgate 0\n"); /* 运动中拒绝修改。 */
-  for (unsigned i = 0U; i < 10U; ++i) step(8U);
+  for (unsigned i = 0U; i < 10U; ++i) step(4U);
   assert(status().state == AC_TEST_CORRECTING);
   attitude.yaw_deg = 3.0f;
-  for (unsigned i = 0U; i < 6U; ++i) step(8U);
+  for (unsigned i = 0U; i < 6U; ++i) step(4U);
   assert(status().state == AC_TEST_TRACKING);
 
   reset();
   command("acgate 0\n"); /* 显式关闭门槛，用于对照旧版行为。 */
   command("acfix 600 -37 0\n");
-  step(16U);
-  step(16U);
-  step(16U);
+  step(2U);
+  step(2U);
+  step(2U);
   assert(status().state == AC_TEST_TRACKING);
 }
 
@@ -742,7 +755,7 @@ static void enter_bd(const char *cmd, float origin)
   step(0U);
   assert(status().state == AC_TEST_RUNNING && stops == 0U);
   assert(targets[0] == left && targets[1] == right && Chassis_Dv() == dv);
-  assert(status().heading.error_01deg == 610); /* 目标+217度，出弧+156度，继续左转61度。 */
+  assert(status().heading.error_01deg == (strcmp(cmd, "bdfix\n") == 0 ? 620 : 610));
 }
 
 static void test_bd_plain_and_mirror_correction(void)
@@ -755,24 +768,60 @@ static void test_bd_plain_and_mirror_correction(void)
   assert(status().state == AC_TEST_LINE_REACHED && stops == 1U);
   assert(targets[0] == 0 && targets[1] == 0);
 
-  enter_bd("bdfix\n", 170.0f); /* 绝对目标跨界为+27度，不能以B出弧姿态重新置零。 */
-  attitude.yaw_deg = 27.0f;
+  enter_bd("bdfix\n", 170.0f); /* 目标170-142=28度，出弧不重新置零。 */
+  attitude.yaw_deg = 28.0f;
   attitude.yaw_rate_dps = 0.0f;
-  for (unsigned i = 0U; i < 6U; ++i) step(0U);
+  for (unsigned i = 0U; i < 20U; ++i) step(0x04U);
+  assert(status().state == AC_TEST_RUNNING);
+  for (unsigned i = 0U; i < 500U; ++i) step(0U);
   step(0x04U);
   step(0x04U);
   assert(status().state == AC_TEST_CORRECTING);
-  assert(status().heading.error_01deg == -720); /* 修正目标wrap(170+145)=-45度。 */
+  assert(status().heading.error_01deg == -830); /* 修正目标wrap(170+135)=-55度。 */
   assert(status().line_elapsed_ms > 0U && stops == 0U);
-  for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
-  assert(status().state == AC_TEST_CORRECTING); /* 中间探头见黑，但还没转够5度。 */
-  attitude.yaw_deg = 22.0f; /* 从+27向右转5度；与AC修正方向相反。 */
+  for (unsigned i = 0U; i < 80U; ++i) step(0x04U);
+  assert(status().heading.base_mmps == 300 && Chassis_Dv() == 250);
+  assert(targets[0] == 18854 && targets[1] == 1714);
+  attitude.yaw_deg = -2.0f; /* 向右转30度，PIN2不允许接管。 */
   for (unsigned i = 0U; i < 7U; ++i) step(0x04U);
+  assert(status().state == AC_TEST_CORRECTING);
+  for (unsigned i = 0U; i < 7U; ++i) step(0x40U);
   assert(status().state == AC_TEST_TRACKING && stops == 0U);
   for (unsigned i = 0U; i < 6U; ++i) step(0x04U);
   step(0U);
   step(0U);
   assert(status().state == AC_TEST_TRACK_COMPLETE && targets[0] == 0 && targets[1] == 0);
+}
+
+static void test_second_ac(void)
+{
+  reset();
+  command("ac2fix 600 181 -135\n");
+  assert(!targets[0] && !targets[1]);
+  attitude.yaw_deg = -170.0f;
+  command("ac2fix\n");
+  assert(status().state == AC_TEST_CB_APPROACH);
+  step(4U);
+  step(4U);
+  assert(status().state == AC_TEST_CB_TRACKING);
+  attitude.yaw_deg = 34.0f; /* DA右转156度。 */
+  for (unsigned i = 0; i < 8; ++i) step(4U);
+  step(0U);
+  step(0U);
+  assert(status().state == AC_TEST_RUNNING && status().heading.error_01deg == -620);
+  attitude.yaw_deg = -28.0f;
+  for (unsigned i = 0; i < 510; ++i) step(0U);
+  for (unsigned i = 0; i < 85; ++i) step(0x40U);
+  assert(status().state == AC_TEST_CORRECTING && status().heading.error_01deg == 830);
+  assert(status().heading.base_mmps == 300 && Chassis_Dv() == -250);
+  attitude.yaw_deg = 2.0f;
+  for (unsigned i = 0; i < 8; ++i) step(0x40U);
+  assert(status().state == AC_TEST_CORRECTING);
+  for (unsigned i = 0; i < 8; ++i) step(0x02U);
+  assert(status().state == AC_TEST_TRACKING);
+  step(0U);
+  step(0U);
+  assert(status().state == AC_TEST_TRACK_COMPLETE && !targets[0] && !targets[1]);
 }
 
 static void test_bd_parameters_and_protection(void)
@@ -823,7 +872,7 @@ static void test_bd_parameters_and_protection(void)
   step(0U);
   assert(status().heading.error_01deg == 640);
   attitude.yaw_deg = -130.0f;
-  for (unsigned i = 0U; i < 6U; ++i) step(0U);
+  for (unsigned i = 0U; i < 510U; ++i) step(0U);
   step(0x04U);
   step(0x04U);
   assert(status().state == AC_TEST_CORRECTING && status().heading.error_01deg == -650);
@@ -831,25 +880,25 @@ static void test_bd_parameters_and_protection(void)
   assert(status().state == AC_TEST_CANCELLED);
 }
 
-static void test_bd_uses_ac_exit_for_each_middle_pin(void)
+static void test_bd_right_pins(void)
 {
-  for (unsigned pin = 2U; pin <= 5U; ++pin)
+  for (unsigned pin = 5U; pin <= 6U; ++pin)
   {
     enter_bd("bdfix 600 -143 160\n", 10.0f);
     attitude.yaw_deg = -133.0f;
     attitude.yaw_rate_dps = 0.0f;
-    for (unsigned i = 0U; i < 6U; ++i) step(0U);
+    for (unsigned i = 0U; i < 510U; ++i) step(0U);
     step(0x80U);
     step(0x80U);
     assert(status().state == AC_TEST_CORRECTING);
     attitude.yaw_deg = -128.0f; /* 反向左转不满足镜像右转门槛。 */
     for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
     assert(status().state == AC_TEST_CORRECTING);
-    attitude.yaw_deg = -137.0f; /* 右转4度，中间位见黑仍不能接管。 */
+    attitude.yaw_deg = -162.0f; /* 右转29度，中间位见黑仍不能接管。 */
     for (unsigned i = 0U; i < 7U; ++i) step((uint8_t)(1U << pin));
     assert(status().state == AC_TEST_CORRECTING);
     for (unsigned i = 0U; i < 3U; ++i) step(0x80U);
-    attitude.yaw_deg = -138.0f; /* 右转5度，但侧边探头不能触发接管。 */
+    attitude.yaw_deg = -163.0f; /* 右转30度，但侧边探头不能触发接管。 */
     for (unsigned i = 0U; i < 7U; ++i) step(0x80U);
     assert(status().state == AC_TEST_CORRECTING);
     step((uint8_t)(1U << pin));
@@ -954,14 +1003,16 @@ int main(void)
   test_startup_telemetry();
   test_ac_correction();
   test_correction_exits();
-  test_entry_angle_gate();
-  test_middle_four_entry();
+  test_ac_entry_pins();
   test_key_forwarding_with_uart_backpressure();
-  test_q2_direct_probe();
-  test_q2_probe_exits();
   test_bd_plain_and_mirror_correction();
   test_bd_parameters_and_protection();
-  test_bd_uses_ac_exit_for_each_middle_pin();
+  test_bd_right_pins();
+  test_second_ac();
+  /* 先验证AC和BD各自的上电门槛，再测试共享的acgate覆盖。 */
+  test_entry_angle_gate();
+  test_q2_direct_probe();
+  test_q2_probe_exits();
   puts("AC capture and serial integration tests passed");
   return 0;
 }

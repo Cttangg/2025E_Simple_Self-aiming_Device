@@ -54,6 +54,11 @@ class AnalysisTests(unittest.TestCase):
             ac(4000, state=9)]
     report = c.analyze(rows)
     self.assertEqual(report["handoff_elapsed_ms"], 1378)
+    self.assertEqual(report["handoff_turn_est_deg"], 31.0)
+    self.assertEqual(report["correction_ms"], 378)
+    self.assertEqual(report["fix_frames"], 3)
+    self.assertEqual(report["fix_samples"][-1]["center_pin"], 0.5)
+    self.assertEqual(report["last_central_turn_deg"], 0)
     self.assertEqual(report["tracking_ms"], 622)
     self.assertEqual(report["events"][-1]["board_ms"], 3000)
     self.assertEqual(report["terminal_state"], 9)
@@ -88,6 +93,18 @@ class AnalysisTests(unittest.TestCase):
     self.assertEqual(report["central_windows"][0]["start_elapsed_ms"], 1300)
     self.assertEqual(report["entry_mask"], 0x3c)
 
+  def test_arc_then_diagonal(self):
+    rows = [ac(10, state=10), ac(100, state=11), ac(400, error=-620, state=1),
+            ac(1005, error=-830, gray="00001000"), ac(1450, error=-500, gray="00100000"),
+            ac(1460, error=-500, gray="00100000", state=8, correction=452), ac(3000, state=9)]
+    report = c.analyze(rows, gate=30, entry_mask=0x60)
+    self.assertEqual(report["arc_entry_ms"], 100)
+    self.assertEqual(report["diagonal_ms"], 600)
+    self.assertEqual(report["exit_error_deg"], -62)
+    self.assertEqual(report["handoff_turn_est_deg"], 33)
+    self.assertEqual(report["first_central_turn_deg"], 33)
+    self.assertEqual(c.analyze([ac(10, state=10), ac(2500, state=3)])["terminal_state"], 3)
+
   def test_output(self):
     with tempfile.TemporaryDirectory() as folder:
       path = Path(folder)
@@ -95,6 +112,14 @@ class AnalysisTests(unittest.TestCase):
       self.assertEqual(json.loads((path / "summary.json").read_text(encoding="utf-8")), report)
       self.assertTrue((path / "summary.md").exists())
       self.assertIn("00010000", (path / "ac.csv").read_text(encoding="utf-8-sig"))
+      self.assertIn("00010000", (path / "correction.csv").read_text(encoding="utf-8-sig"))
+      self.assertIsNone(report["requested_hpd"])
+
+  def test_white_first_sample(self):
+    report = c.analyze([ac(1008, gray="00000000"), ac(1018, gray="00011000")])
+    self.assertFalse(report["first_observed_contact"]["usable_for_entry_group"])
+    self.assertIsNone(report["fix_samples"][0]["center_pin"])
+    self.assertEqual(report["fix_samples"][1]["center_pin"], 3.5)
 
 
 class TransportTests(unittest.TestCase):
@@ -125,7 +150,7 @@ class TransportTests(unittest.TestCase):
       rec.records.extend(rows)
       return rows
 
-    args = SimpleNamespace(port="FAKE", gate=20, speed=600, angle=-37, correction=10,
+    args = SimpleNamespace(route="ac", port="FAKE", gate=5, speed=600, angle=-37, correction=35, hpd=(12000, 200),
                            label="离线桩", max_seconds=6, line_scope=False)
     with tempfile.TemporaryDirectory() as folder, \
          patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda *a, **k: port)}), \
@@ -138,7 +163,10 @@ class TransportTests(unittest.TestCase):
   def test_single_motion_and_final_stop(self):
     port, capture, report, _ = self.run_fake()
     self.assertEqual(sum(data.startswith(b"acfix") for data in port.writes), 1)
+    self.assertEqual(port.writes[2:6], [b"hpd 12000 200\n", b"acgate 5\n", b"scope 7\n",
+                                      b"acfix 600 -37 35\n"])
     self.assertTrue(capture["pwm_zero_verified"])
+    self.assertEqual(capture["entry_mask"], 0x06)
     self.assertEqual(report["terminal_state"], 9)
 
   def test_partial_write_never_retries_motion(self):

@@ -127,6 +127,22 @@ static void test_wrap_around_180(void)
   assert(g_motor_target[MOTOR_2] > g_motor_target[MOTOR_1]);
 }
 
+static void test_heading_floor(void)
+{
+  HeadingHold_Status st;
+  reset_env();
+  assert(HeadingHold_Start(600, 72));
+  for (unsigned i = 0; i < 13; ++i) { step_5ms(0.0f, 0.0f); }
+  HeadingHold_GetStatus(&st);
+  assert(st.base_mmps == 350 && st.dv_mmps == -250);
+
+  reset_env();
+  assert(HeadingHold_Start(250, -72));
+  for (unsigned i = 0; i < 13; ++i) { step_5ms(0.0f, 0.0f); }
+  HeadingHold_GetStatus(&st);
+  assert(st.base_mmps == 250 && st.dv_mmps == 150);
+}
+
 static void test_rate_damping(void)
 {
   HeadingHold_Status st0;
@@ -319,6 +335,7 @@ int main(void)
   test_uncalibrated_and_bounds();
   test_left_turn_and_slew_limit();
   test_wrap_around_180();
+  test_heading_floor();
   test_rate_damping();
   test_attitude_fault();
   test_phase_lock_retry();

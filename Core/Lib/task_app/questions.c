@@ -323,7 +323,7 @@ void Question3_Task(void)
     }
     bool at_c = g_q3_phase == Q3_AC;
     record_exit(now, &line, &heading, ROUTE_NEXT);
-    if (!HeadingHold_SetAbsoluteTarget(q3_target(at_c ? QUESTION3_C_DEG : QUESTION3_D_DEG)))
+    if (!HeadingHold_SetTightAbsoluteTarget(q3_target(at_c ? QUESTION3_C_DEG : QUESTION3_D_DEG)))
     {
       handoff_failed();
       return;
@@ -337,17 +337,19 @@ void Question3_Task(void)
     return;
   }
   if (elapsed >= QUESTION3_CORRECTION_TIMEOUT_MS) { TaskApp_Timeout(); return; }
+  bool left = g_q3_phase == Q3_CORRECT_C;
   if (!TrackEntry_Ready(g_q3_initial_error, heading.error_01deg,
-                        QUESTION3_ENTRY_TURN_DEG * 10, line.bitmap)) { return; }
+                        QUESTION3_ENTRY_TURN_DEG * 10, line.bitmap,
+                        left ? TRACK_ENTRY_C_MASK : TRACK_ENTRY_D_MASK)) { return; }
   record_exit(now, &line, &heading, ROUTE_NEXT);
   HeadingHold_Stop();
-  LineTrack_Entry entry = g_q3_phase == Q3_CORRECT_C ? LINE_ENTRY_LEFT : LINE_ENTRY_RIGHT;
+  LineTrack_Entry entry = left ? LINE_ENTRY_LEFT : LINE_ENTRY_RIGHT;
   if (!LineTrack_TakeOver(QUESTION3_CRUISE_MMPS, heading.base_mmps, entry))
   {
     handoff_failed();
     return;
   }
-  g_q3_phase = g_q3_phase == Q3_CORRECT_C ? Q3_CB : Q3_DA;
+  g_q3_phase = left ? Q3_CB : Q3_DA;
   g_q3_phase_ms = now;
   g_trace_count[g_windows++] = 0U;
   LineTrack_GetStatus(&line);

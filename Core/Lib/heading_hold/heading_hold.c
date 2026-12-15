@@ -15,6 +15,7 @@ static int32_t g_kd = HEADING_KD_MILLI;
 static int16_t g_cruise;
 static int16_t g_base;
 static bool g_turning, g_settling;
+static bool g_tight;
 static int32_t g_turn_prev_yaw;
 static uint32_t g_turn_start_ms, g_turn_timeout_ms, g_settle_start_ms;
 static int32_t g_target_mdeg;
@@ -25,12 +26,12 @@ static uint32_t g_sample_ts;
 static uint32_t g_last_ms;
 
 enum { STEP_IDLE, STEP_STRAIGHT, STEP_TURN, STEP_DONE, STEP_CANCEL, STEP_FAULT };
-enum { STEP_SWITCH_MS = 500, STEP_END_MS = 1500 };
+enum { STEP_SWITCH_MS = 800, STEP_END_MS = 2800 };
 static HeadingStep_Status g_step;
 static uint32_t g_step_start;
 static int16_t g_step_angle;
 static int16_t g_step_kp = HEADING_KP_MILLI, g_step_kd = HEADING_KD_MILLI;
-static int16_t g_step_slew = CHASSIS_DV_STEP_MMPS, g_step_floor = CHASSIS_BASE_MIN_MMPS;
+static int16_t g_step_slew = CHASSIS_DV_STEP_MMPS, g_step_floor = HEADING_BASE_MIN_MMPS;
 
 static int32_t clamp_sym(int32_t value, int32_t lim)
 {
@@ -83,6 +84,7 @@ static bool start(int32_t cruise_mmps, int32_t angle_mdeg, int32_t initial_base_
 
   g_cruise = (int16_t)cruise_mmps;
   g_start_yaw_mdeg = yaw;
+  g_tight = false;
   g_turning = false;
   g_target_mdeg = wrap_mdeg(takeover ? angle_mdeg : yaw + angle_mdeg);
   g_err_mdeg = wrap_mdeg(g_target_mdeg - yaw);
@@ -126,6 +128,7 @@ bool HeadingHold_SetAbsoluteTarget(int32_t target_mdeg)
   }
   /* 只更新目标和误差，保留速度PI、底盘差速、采样时间戳及调度相位。 */
   g_target_mdeg = wrap_mdeg(target_mdeg);
+  g_tight = false;
   g_err_mdeg = wrap_mdeg(g_target_mdeg - yaw);
   g_rate_mdps = rate;
   return true;
@@ -135,6 +138,19 @@ bool HeadingHold_SetRelativeTarget(int32_t rel_deg)
 {
   if (rel_deg < -180 || rel_deg > 180) { return false; }
   return HeadingHold_SetAbsoluteTarget(wrap_mdeg(g_start_yaw_mdeg + rel_deg * 1000));
+}
+
+bool HeadingHold_SetTightAbsoluteTarget(int32_t target_mdeg)
+{
+  if (HeadingStep_Active() || !HeadingHold_SetAbsoluteTarget(target_mdeg)) { return false; }
+  g_tight = true;
+  return true;
+}
+
+bool HeadingHold_SetTightRelativeTarget(int32_t rel_deg)
+{
+  if (rel_deg < -180 || rel_deg > 180) { return false; }
+  return HeadingHold_SetTightAbsoluteTarget(wrap_mdeg(g_start_yaw_mdeg + rel_deg * 1000));
 }
 
 bool HeadingHold_StartTurn(int32_t angle_deg)
@@ -350,18 +366,19 @@ void HeadingHold_Task(void)
   else
   {
     int32_t abs_e = e < 0 ? -e : e;
+    int16_t floor = g_tight ? CHASSIS_BASE_MIN_MMPS : HEADING_BASE_MIN_MMPS;
+    if (testing) { floor = g_step_floor; }
+    if (floor > g_cruise) { floor = g_cruise; }
     g_base = (int16_t)Chassis_Base(g_cruise, (HEADING_SLOW_PER_DEG * abs_e) / 1000);
+    if (g_base < floor) { g_base = floor; }
+    driven = Chassis_DriveWithLimits(g_base, dv, testing ? g_step_slew : CHASSIS_DV_STEP_MMPS, g_tight);
     if (testing)
     {
-      int16_t floor = g_step_floor < g_cruise ? g_step_floor : g_cruise;
-      if (g_base < floor) { g_base = floor; }
-      driven = Chassis_DriveWithStep(g_base, dv, g_step_slew);
       g_step.yaw_01deg = (int16_t)(wrap_mdeg(yaw - g_start_yaw_mdeg) / 100);
       g_step.rate_01dps = (int16_t)(rate / 100);
       g_step.dv_mmps = (int16_t)Chassis_Dv();
       g_step.base_mmps = g_base;
     }
-    else { driven = Chassis_Drive(g_base, dv); }
   }
   if (!driven)
   {

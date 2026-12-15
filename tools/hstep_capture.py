@@ -43,7 +43,7 @@ def frame(row):
     ms, target, yaw, rate, dv, base, lt, lv, rt, rv, state = map(int, parts)
   except ValueError:
     return None
-  if not (0 <= ms <= 1500 and abs(target) <= 900 and abs(yaw) <= 1800 and
+  if not (0 <= ms <= 2800 and abs(target) <= 900 and abs(yaw) <= 1800 and
           abs(dv) <= 250 and 0 <= base <= 600 and 0 <= state <= 5):
     return None
   # 轮距采用当前 chassis_config.h 的 80 mm。编码器推算值假定没有滑移。
@@ -90,7 +90,7 @@ def collect(rec, cfg):
   rec.send(commands(cfg)[2])
   start = last = time.monotonic()
   seen = False
-  while time.monotonic() - start < 3.5:
+  while time.monotonic() - start < 5.0:
     for row in rec.read(0.02):
       s = frame(row)
       if not s:
@@ -112,7 +112,7 @@ def collect(rec, cfg):
 
 def capture(port_name, folder, cfg):
   import serial
-  result = {"config": cfg, "error": "", "stopped": False, "records": [], "commands": []}
+  result = {"config": dict(cfg, switch_ms=800, end_ms=2800), "error": "", "stopped": False, "records": [], "commands": []}
   rec = port = None
   try:
     port = serial.Serial(port_name, 115200, timeout=0.01, write_timeout=0.5)
@@ -140,6 +140,8 @@ def capture(port_name, folder, cfg):
 
 def analyze(data):
   cfg = data["config"]
+  switch = cfg.get("switch_ms", 500)
+  end = cfg.get("end_ms", 1500)
   samples = []
   for row in data["records"]:
     s = frame(row) if row["phase"] == "run" else None
@@ -153,17 +155,21 @@ def analyze(data):
   gaps = [b[0] - a[0] for a, b in zip(samples, samples[1:])]
   terminal = samples[-1][10] if samples else None
   valid = bool(not data["error"] and data["stopped"] and terminal == 3 and
-               samples[-1][0] == 1500 and before and turn and samples[0][0] <= 50 and
+               samples[-1][0] == end and before and turn and samples[0][0] <= 50 and
                all(0 < gap <= 30 for gap in gaps) and
-               all(s[0] < 500 and s[1] == 0 for s in before) and
-               all(s[0] >= 500 and s[1] == cfg["angle"] for s in turn))
+               all(s[0] < switch and s[1] == 0 for s in before) and
+               all(s[0] >= switch and s[1] == cfg["angle"] for s in turn))
   report = dict(cfg, valid=valid, stopped=data["stopped"], error=data["error"],
                 terminal=terminal, frames=len(samples), max_gap_ms=max(gaps, default=None))
   report.update(dict.fromkeys(METRICS))
+  report.update(switch_ms=switch, end_ms=end, excluded_tail_ms=100)
+  # CSV 保留完整记录，统计时排除末尾 100 ms 的刹车影响。
+  turn = [s for s in turn if s[0] < end - 100]
+  report["evaluated_until_ms"] = turn[-1][0] if turn else None
   if before and turn:
     sign = 1 if cfg["angle"] > 0 else -1
     # 只用板上时标，基准为阶跃前最后一帧。时间为首次观测，不插值。
-    progress = [(s[0] - 500, sign * (s[2] - before[-1][2])) for s in turn]
+    progress = [(s[0] - switch, sign * (s[2] - before[-1][2])) for s in turn]
     for name, threshold in zip(TIMES, (5, 15, 30, 45)):
       report[name] = next((ms for ms, angle in progress if angle >= threshold), None)
     ms, angle = min(progress, key=lambda x: abs(x[0] - 200))
@@ -191,7 +197,7 @@ def summarize(folder, reports):
     writer = csv.DictWriter(f, fieldnames=reports[0].keys())
     writer.writeheader()
     writer.writerows(reports)
-  lines = ["# 航向阶跃测试", "", "仅统计有效轮次。时间从板上 500 ms 阶跃开始计算，单位 ms。",
+  lines = ["# 航向阶跃测试", "", "仅统计有效轮次。时间从各轮板上阶跃时刻计算，单位 ms。",
            "各项取可观测值的中位数，未达到阈值显示为 —。参数为串口下发值，固件未回显。",
            "", "|组别|有效/总数|达30°轮数|5°|15°|30°|45°|200 ms 转角°|峰值°/s|超调°|末误差°|",
            "|---|---|---|---|---|---|---|---|---|---|---|"]

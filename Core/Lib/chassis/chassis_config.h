@@ -8,6 +8,7 @@
 #define CHASSIS_BASE_MIN_MMPS 300      /* 大偏差降速后的最低基准车速（mm/s） */
 #define CHASSIS_WHEEL_MIN_MMPS 100     /* 单轮最低正向目标速度：保持正向前馈全量区，禁止零/反转 */
 #define CHASSIS_DV_MAX_MMPS 250        /* 最大单边差速幅值（mm/s） */
+#define CHASSIS_TIGHT_WHEEL_MIN_MMPS 50 /* 仅小半径修正允许的内轮下限 */
 #define CHASSIS_DV_STEP_MMPS 20        /* 每 5 ms 周期差速最大变化步长（mm/s） */
 #define CHASSIS_MILLI_PER_MMPS_X100 3428 /* target_milli = mmps * 3428 / 100 */
 #define CHASSIS_HALF_TRACK_MM 40       /* 半轮距 B / 2 = 40 mm */

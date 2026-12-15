@@ -216,11 +216,18 @@ static void command(void)
     return;
   }
   if ((count <= 2U && strcmp(cmd, "bdtest") == 0) ||
-      (count <= 3U && strcmp(cmd, "bdfix") == 0))
+      (count <= 3U && (strcmp(cmd, "bdfix") == 0 || strcmp(cmd, "ac2fix") == 0)))
   {
-    if (AcTest_StartBDTest(count >= 1U ? values[0] : BD_TEST_CRUISE_MMPS,
-        count >= 2U ? values[1] : BD_TEST_REL_DEG, strcmp(cmd, "bdfix") == 0,
-        count == 3U ? values[2] : BD_TEST_CORRECTION_REL_DEG)) { TaskApp_Release(); }
+    AcTest_ArcRoute route = strcmp(cmd, "bdtest") == 0 ? ARC_BD_TEST :
+                            (strcmp(cmd, "ac2fix") == 0 ? ARC_AC2_FIX : ARC_BD_FIX);
+    int32_t angle = route == ARC_BD_TEST ? BD_TEST_REL_DEG : BD_FIX_REL_DEG;
+    int32_t correction = BD_TEST_CORRECTION_REL_DEG;
+    if (route == ARC_AC2_FIX) { angle = -angle; correction = -correction; }
+    if (AcTest_StartArc(route, count >= 1U ? values[0] : BD_TEST_CRUISE_MMPS,
+        count >= 2U ? values[1] : angle, count == 3U ? values[2] : correction))
+    {
+      TaskApp_Release();
+    }
     return;
   }
   if (count <= 1U && strcmp(cmd, "q2test") == 0)
