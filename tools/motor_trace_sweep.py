@@ -30,7 +30,7 @@ def main():
     bundle = Path(os.environ["LOCALAPPDATA"]) / "stm32cube/bundles"
     nm = bundle / "gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-nm.exe"
     cli = bundle / "programmer/2.24.0+st.1/bin/STM32_Programmer_CLI.exe"
-    symbols = subprocess.check_output([str(nm), "-S", "build/Debug/stm32_Integrated_Track_Tracking_Car.elf"], text=True)
+    symbols = subprocess.check_output([str(nm), "-S", "build/Debug/2025E_Simple_Self-aiming_Device.elf"], text=True)
     symbol = next((line.split() for line in symbols.splitlines() if line.endswith(" g_motor_trace")), None)
     if symbol is None:
         raise RuntimeError("需要构建并烧录含-DMOTOR_TUNING_TRACE的固件，且ELF必须与板上一致")
