@@ -1,8 +1,5 @@
 #include "task_app.h"
 #include "task_app_config.h"
-#include "questions.h"
-#include "questions_config.h"
-#include "ac_test.h"
 #include "chassis.h"
 #include "display.h"
 #include "heading_hold.h"
@@ -13,30 +10,41 @@
 #include <stddef.h>
 
 /* 数值即提示优先级。 */
-enum { SIGNAL_NONE, SIGNAL_SELECT, SIGNAL_NODE, SIGNAL_START,
-       SIGNAL_COMPLETE, SIGNAL_CANCEL, SIGNAL_FAULT };
+enum
+{
+  SIGNAL_NONE,
+  SIGNAL_SELECT,
+  SIGNAL_NODE,
+  SIGNAL_START,
+  SIGNAL_COMPLETE,
+  SIGNAL_CANCEL,
+  SIGNAL_FAULT
+};
+
 static TaskApp_Status g_status;
+static TaskApp_Hooks g_hooks[KEY_COUNT];
 static uint8_t g_held, g_signal;
 static uint32_t g_state_ms, g_signal_ms;
-static uint32_t g_lap_start_ms;
 
-static void question_stop(void)
+static void active_task_stop(void)
 {
   g_status.elapsed_ms = HAL_GetTick() - g_state_ms;
-  switch (g_status.question)
+  if (g_status.task_id >= 1U && g_status.task_id <= KEY_COUNT)
   {
-    case 1: Question1_Stop(); break;
-    case 2: Question2_Stop(); break;
-    case 3: Question3_Stop(); break;
-    case 4: Question4_Stop(); break;
-    default: break;
+    void (*stop_fn)(void) = g_hooks[g_status.task_id - 1U].stop;
+    if (stop_fn != NULL)
+    {
+      stop_fn();
+    }
   }
 }
 
 static void stop_motion(void)
 {
-  if (g_status.state == TASK_APP_RUNNING) { question_stop(); }
-  AcTest_Release();
+  if (g_status.state == TASK_APP_RUNNING)
+  {
+    active_task_stop();
+  }
   LineTrack_Stop();
   HeadingHold_Stop();
   Chassis_Stop();
@@ -51,15 +59,27 @@ static void signal_clear(void)
 
 static void signal_task(void)
 {
-  if (g_signal == SIGNAL_NONE) { return; }
+  if (g_signal == SIGNAL_NONE)
+  {
+    return;
+  }
   uint32_t elapsed = HAL_GetTick() - g_signal_ms;
   uint32_t duration;
   bool on;
   switch (g_signal)
   {
-    case SIGNAL_SELECT: duration = TASK_APP_SELECT_MS; on = true; break;
-    case SIGNAL_NODE: duration = TASK_APP_NODE_MS; on = true; break;
-    case SIGNAL_COMPLETE: duration = TASK_APP_COMPLETE_MS; on = true; break;
+    case SIGNAL_SELECT:
+      duration = TASK_APP_SELECT_MS;
+      on = true;
+      break;
+    case SIGNAL_NODE:
+      duration = TASK_APP_NODE_MS;
+      on = true;
+      break;
+    case SIGNAL_COMPLETE:
+      duration = TASK_APP_COMPLETE_MS;
+      on = true;
+      break;
     default:
     {
       uint32_t pulse = g_signal == SIGNAL_CANCEL ? TASK_APP_CANCEL_PULSE_MS :
@@ -69,14 +89,21 @@ static void signal_task(void)
       break;
     }
   }
-  if (elapsed >= duration) { signal_clear(); return; }
+  if (elapsed >= duration)
+  {
+    signal_clear();
+    return;
+  }
   LED_Set(on);
   Buzzer_Set(on);
 }
 
 static void signal_play(uint8_t signal)
 {
-  if (signal < g_signal) { return; }
+  if (signal < g_signal)
+  {
+    return;
+  }
   g_signal = signal;
   g_signal_ms = HAL_GetTick();
   signal_task();
@@ -84,9 +111,9 @@ static void signal_play(uint8_t signal)
 
 static void ready(void)
 {
-  g_status.state = g_status.question == 0U ? TASK_APP_IDLE : TASK_APP_READY;
-  Display_SetState(g_status.question == 0U ? DISPLAY_IDLE : DISPLAY_READY);
-  Display_SetPath(DISPLAY_PATH_NONE);
+  g_status.state = g_status.task_id == 0U ? TASK_APP_IDLE : TASK_APP_READY;
+  Display_SetState(g_status.task_id == 0U ? DISPLAY_IDLE : DISPLAY_READY);
+  Display_SetInfo(NULL);
 }
 
 static bool imu_ready(void)
@@ -113,14 +140,32 @@ void TaskApp_Init(void)
   ready();
 }
 
-static void begin_start(uint8_t laps)
+bool TaskApp_Register(uint8_t task_id, const TaskApp_Hooks *hooks)
+{
+  if (task_id < 1U || task_id > KEY_COUNT)
+  {
+    return false;
+  }
+  if (hooks == NULL)
+  {
+    g_hooks[task_id - 1U] = (TaskApp_Hooks){0};
+  }
+  else
+  {
+    g_hooks[task_id - 1U] = *hooks;
+  }
+  return true;
+}
+
+static void begin_start(void)
 {
   stop_motion();
-  g_status.target_laps = laps;
   g_status.elapsed_ms = 0U;
-  g_status.completed_laps = 0U;
-  g_status.last_lap_ms = 0U;
-  if (!imu_ready()) { fault(TASK_APP_ERROR_IMU); return; }
+  if (!imu_ready())
+  {
+    fault(TASK_APP_ERROR_IMU);
+    return;
+  }
   g_status.error = TASK_APP_ERROR_NONE;
   g_status.state = TASK_APP_STARTING;
   g_state_ms = HAL_GetTick();
@@ -128,32 +173,22 @@ static void begin_start(uint8_t laps)
   signal_play(SIGNAL_START);
 }
 
-bool TaskApp_StartQ4(int32_t laps)
-{
-  if (laps < 1 || laps > QUESTION4_MAX_LAPS ||
-      (g_status.state != TASK_APP_IDLE && g_status.state != TASK_APP_READY))
-  {
-    return false;
-  }
-  g_status.question = 4U;
-  Display_SetTask(4U);
-  begin_start((uint8_t)laps);
-  return g_status.state == TASK_APP_STARTING;
-}
-
-bool TaskApp_LapReached(uint32_t now)
-{
-  g_status.last_lap_ms = now - g_lap_start_ms;
-  g_lap_start_ms = now;
-  return ++g_status.completed_laps >= g_status.target_laps;
-}
-
 void TaskApp_OnKeyEvent(const Key_Event *event)
 {
-  if (event == NULL || event->key >= KEY_COUNT) { return; }
+  if (event == NULL || event->key >= KEY_COUNT)
+  {
+    return;
+  }
   uint8_t bit = (uint8_t)(1U << event->key);
-  if (event->type == KEY_EVENT_RELEASED) { g_held &= (uint8_t)~bit; return; }
-  if (event->type != KEY_EVENT_PRESSED || (g_held & bit) != 0U) { return; }
+  if (event->type == KEY_EVENT_RELEASED)
+  {
+    g_held &= (uint8_t)~bit;
+    return;
+  }
+  if (event->type != KEY_EVENT_PRESSED || (g_held & bit) != 0U)
+  {
+    return;
+  }
   g_held |= bit;
   Display_OnKeyPressed((Key_Id)event->key);
   if (g_status.state == TASK_APP_STARTING || g_status.state == TASK_APP_RUNNING)
@@ -165,23 +200,24 @@ void TaskApp_OnKeyEvent(const Key_Event *event)
     signal_play(SIGNAL_CANCEL);
     return;
   }
-  if (g_status.state == TASK_APP_COMPLETING || g_status.state == TASK_APP_CANCELLING) { return; }
-  uint8_t question = (uint8_t)(event->key + 1U);
-  if (g_status.state != TASK_APP_READY || question != g_status.question)
+  if (g_status.state == TASK_APP_COMPLETING || g_status.state == TASK_APP_CANCELLING)
+  {
+    return;
+  }
+  uint8_t task_id = (uint8_t)(event->key + 1U);
+  if (g_status.state != TASK_APP_READY || task_id != g_status.task_id)
   {
     stop_motion();
     signal_clear();
-    g_status.question = question;
+    g_status.task_id = task_id;
     g_status.elapsed_ms = 0U;
-    g_status.target_laps = g_status.completed_laps = 0U;
-    g_status.last_lap_ms = 0U;
     g_status.error = TASK_APP_ERROR_NONE;
-    Display_SetTask(question);
+    Display_SetTask(task_id);
     ready();
     signal_play(SIGNAL_SELECT);
     return;
   }
-  begin_start(question == 4U ? QUESTION4_DEFAULT_LAPS : 1U);
+  begin_start();
 }
 
 void TaskApp_Task(void)
@@ -190,20 +226,27 @@ void TaskApp_Task(void)
   uint32_t elapsed = HAL_GetTick() - g_state_ms;
   if (g_status.state == TASK_APP_STARTING && elapsed >= TASK_APP_START_MS)
   {
-    if (!imu_ready()) { fault(TASK_APP_ERROR_IMU); return; }
+    if (!imu_ready())
+    {
+      fault(TASK_APP_ERROR_IMU);
+      return;
+    }
     bool accepted = false;
     g_status.state = TASK_APP_RUNNING;
     Display_SetState(DISPLAY_RUN);
-    g_state_ms = g_lap_start_ms = HAL_GetTick();
-    switch (g_status.question)
+    g_state_ms = HAL_GetTick();
+    if (g_status.task_id >= 1U && g_status.task_id <= KEY_COUNT)
     {
-      case 1: accepted = Question1_Start(); break;
-      case 2: accepted = Question2_Start(); break;
-      case 3: accepted = Question3_Start(); break;
-      case 4: accepted = Question4_Start(); break;
-      default: break;
+      bool (*start_fn)(void) = g_hooks[g_status.task_id - 1U].start;
+      if (start_fn != NULL)
+      {
+        accepted = start_fn();
+      }
     }
-    if (!accepted) { fault(TASK_APP_ERROR_START_REJECTED); }
+    if (!accepted)
+    {
+      fault(TASK_APP_ERROR_START_REJECTED);
+    }
     return;
   }
   if ((g_status.state == TASK_APP_COMPLETING && elapsed >= TASK_APP_COMPLETE_MS) ||
@@ -211,25 +254,34 @@ void TaskApp_Task(void)
   {
     ready();
   }
-  if (g_status.state != TASK_APP_RUNNING) { return; }
-  switch (g_status.question)
+  if (g_status.state != TASK_APP_RUNNING)
   {
-    case 1: Question1_Task(); break;
-    case 2: Question2_Task(); break;
-    case 3: Question3_Task(); break;
-    case 4: Question4_Task(); break;
-    default: break;
+    return;
+  }
+  if (g_status.task_id >= 1U && g_status.task_id <= KEY_COUNT)
+  {
+    void (*task_fn)(void) = g_hooks[g_status.task_id - 1U].task;
+    if (task_fn != NULL)
+    {
+      task_fn();
+    }
   }
 }
 
 void TaskApp_NodeReached(void)
 {
-  if (g_status.state == TASK_APP_RUNNING) { signal_play(SIGNAL_NODE); }
+  if (g_status.state == TASK_APP_RUNNING)
+  {
+    signal_play(SIGNAL_NODE);
+  }
 }
 
 void TaskApp_Complete(void)
 {
-  if (g_status.state != TASK_APP_RUNNING) { return; }
+  if (g_status.state != TASK_APP_RUNNING)
+  {
+    return;
+  }
   stop_motion();
   g_status.state = TASK_APP_COMPLETING;
   g_state_ms = HAL_GetTick();
@@ -239,7 +291,7 @@ void TaskApp_Complete(void)
 
 void TaskApp_Fault(void)
 {
-  fault(TASK_APP_ERROR_ROUTE);
+  fault(TASK_APP_ERROR_FAULT);
 }
 
 void TaskApp_Timeout(void)
@@ -249,21 +301,36 @@ void TaskApp_Timeout(void)
 
 void TaskApp_Release(void)
 {
-  if (g_status.state == TASK_APP_RUNNING) { question_stop(); }
+  if (g_status.state == TASK_APP_RUNNING)
+  {
+    active_task_stop();
+  }
   signal_clear();
   ready();
 }
 
 void TaskApp_ManualIndicators(void)
 {
-  if (g_signal != SIGNAL_NONE) { signal_clear(); }
+  if (g_signal != SIGNAL_NONE)
+  {
+    signal_clear();
+  }
   if (g_status.state == TASK_APP_STARTING || g_status.state == TASK_APP_COMPLETING ||
-      g_status.state == TASK_APP_CANCELLING) { ready(); }
+      g_status.state == TASK_APP_CANCELLING)
+  {
+    ready();
+  }
 }
 
 void TaskApp_GetStatus(TaskApp_Status *out)
 {
-  if (out == NULL) { return; }
+  if (out == NULL)
+  {
+    return;
+  }
   *out = g_status;
-  if (g_status.state == TASK_APP_RUNNING) { out->elapsed_ms = HAL_GetTick() - g_state_ms; }
+  if (g_status.state == TASK_APP_RUNNING)
+  {
+    out->elapsed_ms = HAL_GetTick() - g_state_ms;
+  }
 }

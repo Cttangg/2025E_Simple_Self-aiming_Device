@@ -1,6 +1,5 @@
 #include "task_app.h"
 #include "task_app_config.h"
-#include "questions.h"
 #include "display.h"
 #include "imu_attitude.h"
 #include <assert.h>
@@ -24,24 +23,30 @@ bool ImuAttitude_GetLatest(ImuAttitude_Sample *out)
   return available;
 }
 void Display_SetState(Display_State state) { screen = state; }
-void Display_SetPath(Display_Path path) { (void)path; }
-void Display_SetTask(uint8_t question) { selected = question; }
+void Display_SetInfo(const char *text) { (void)text; }
+void Display_SetTask(uint8_t task_id) { selected = task_id; }
 void Display_OnKeyPressed(Key_Id key) { last_key = (uint8_t)(key + 1U); }
 void LED_Set(bool on) { led = on; }
 void Buzzer_Set(bool on) { buzzer = on; }
 void Chassis_Stop(void) { ++motor_stops; }
-void AcTest_Release(void) {}
 void LineTrack_Stop(void) {}
 void HeadingHold_Stop(void) {}
 
-#define QUESTION_STUB(n) \
-  bool Question##n##_Start(void) { ++starts[(n)-1]; return accepted; } \
-  void Question##n##_Task(void) { ++ticks[(n)-1]; } \
-  void Question##n##_Stop(void) { ++stops[(n)-1]; }
-QUESTION_STUB(1)
-QUESTION_STUB(2)
-QUESTION_STUB(3)
-QUESTION_STUB(4)
+#define TASK_STUB(n) \
+  static bool task##n##_start(void) { ++starts[(n)-1]; return accepted; } \
+  static void task##n##_tick(void) { ++ticks[(n)-1]; } \
+  static void task##n##_stop(void) { ++stops[(n)-1]; }
+TASK_STUB(1)
+TASK_STUB(2)
+TASK_STUB(3)
+TASK_STUB(4)
+
+static const TaskApp_Hooks g_test_hooks[4] = {
+  {task1_start, task1_tick, task1_stop},
+  {task2_start, task2_tick, task2_stop},
+  {task3_start, task3_tick, task3_stop},
+  {task4_start, task4_tick, task4_stop}
+};
 
 static TaskApp_Status status(void)
 {
@@ -77,10 +82,16 @@ static void reset(void)
   memset(ticks, 0, sizeof(ticks));
   memset(stops, 0, sizeof(stops));
   motor_stops = 0U;
+  for (uint8_t i = 0U; i < 4U; ++i)
+  {
+    assert(TaskApp_Register((uint8_t)(i + 1U), &g_test_hooks[i]));
+  }
+  assert(!TaskApp_Register(0U, NULL));
+  assert(!TaskApp_Register(5U, NULL));
   TaskApp_Init();
 }
 
-static void start_question(Key_Id key)
+static void start_task(Key_Id key)
 {
   click(key);
   click(key);
@@ -113,7 +124,7 @@ static void test_selection_start_and_hold(void)
   assert(starts[1] == 0U);
   step(1U);
   assert(status().state == TASK_APP_STARTING && starts[1] == 0U);
-  assert(!led && !buzzer); /* 前300ms提示结束，但仍需停满1秒。 */
+  assert(!led && !buzzer); /* 前 300 ms 提示结束，但仍需停满 1 秒。 */
   step(TASK_APP_START_MS - 301U);
   assert(starts[1] == 0U);
   step(1U);
@@ -126,7 +137,7 @@ static void test_selection_start_and_hold(void)
 static void test_node_and_complete(void)
 {
   reset();
-  start_question(KEY_ID_1);
+  start_task(KEY_ID_1);
   assert(status().elapsed_ms == 0U);
   unsigned before_stop = motor_stops;
   TaskApp_NodeReached();
@@ -140,7 +151,7 @@ static void test_node_and_complete(void)
   assert(led && buzzer);
   unsigned before_ticks = ticks[0];
   TaskApp_NodeReached();
-  click(KEY_ID_4); /* 完成提示期间不改题号，不重新启动。 */
+  click(KEY_ID_4); /* 完成提示期间不改任务槽位，不重新启动。 */
   assert(selected == 1U && last_key == 4U);
   step(999U);
   assert(led && buzzer && ticks[0] == before_ticks);
@@ -178,11 +189,11 @@ static void test_cancel_and_takeover(void)
   step(TASK_APP_START_MS);
   before = motor_stops;
   TaskApp_Release();
-  assert(motor_stops == before); /* 串口新控制目标不会被Release清零。 */
+  assert(motor_stops == before); /* 串口新控制目标不会被 Release 清零。 */
   assert(stops[2] == 2U && status().state == TASK_APP_READY);
 }
 
-static void test_faults_and_unimplemented(void)
+static void test_faults_and_unregistered(void)
 {
   reset();
   calibrated = false;
@@ -197,7 +208,7 @@ static void test_faults_and_unimplemented(void)
   step(300U);
   assert(!led && !buzzer && status().state == TASK_APP_FAULT);
   calibrated = true;
-  click(KEY_ID_1); /* 故障后先重新选题。 */
+  click(KEY_ID_1); /* 故障后先重新选槽位。 */
   assert(status().state == TASK_APP_READY);
   click(KEY_ID_1);
   continuous = false;
@@ -211,6 +222,14 @@ static void test_faults_and_unimplemented(void)
   step(TASK_APP_START_MS);
   assert(status().state == TASK_APP_FAULT && screen == DISPLAY_FAULT);
   assert(status().error == TASK_APP_ERROR_START_REJECTED && starts[3] == 1U && stops[3] == 1U);
+
+  reset();
+  assert(TaskApp_Register(4U, NULL));
+  click(KEY_ID_4);
+  click(KEY_ID_4);
+  step(TASK_APP_START_MS);
+  assert(status().state == TASK_APP_FAULT && status().error == TASK_APP_ERROR_START_REJECTED);
+  assert(starts[3] == 0U && stops[3] == 0U);
 }
 
 static void test_manual_and_wrap(void)
@@ -234,10 +253,10 @@ static void test_manual_and_wrap(void)
   pressed_mask = 1U;
   TaskApp_Init();
   event(KEY_ID_1, KEY_EVENT_PRESSED);
-  assert(status().question == 0U);
+  assert(status().task_id == 0U);
   event(KEY_ID_1, KEY_EVENT_RELEASED);
   click(KEY_ID_1);
-  assert(status().question == 1U);
+  assert(status().task_id == 1U);
 }
 
 int main(void)
@@ -245,7 +264,7 @@ int main(void)
   test_selection_start_and_hold();
   test_node_and_complete();
   test_cancel_and_takeover();
-  test_faults_and_unimplemented();
+  test_faults_and_unregistered();
   test_manual_and_wrap();
   puts("Task entry, dispatch, nonblocking indication and ownership tests passed");
   return 0;

@@ -2,6 +2,9 @@
 #define DISPLAY_H
 
 #include "key.h"
+#include <stdint.h>
+
+#define DISPLAY_INFO_MAX_LEN 8U
 
 typedef enum
 {
@@ -16,28 +19,16 @@ typedef enum
   DISPLAY_STATE_COUNT
 } Display_State;
 
-typedef enum
-{
-  DISPLAY_PATH_NONE = 0,
-  DISPLAY_PATH_AB,
-  DISPLAY_PATH_AC,
-  DISPLAY_PATH_BC,
-  DISPLAY_PATH_CB,
-  DISPLAY_PATH_CD,
-  DISPLAY_PATH_BD,
-  DISPLAY_PATH_DA,
-  DISPLAY_PATH_COUNT
-} Display_Path;
-
 /* 所有接口只从前台调用；统一管理四行屏幕，异步发送期间保留最新待显示状态。 */
 void Display_Init(void);
 void Display_Task(void);
-/* 为上层路线状态机预留，默认IDLE和--；本模块不推断或启动运动。 */
+/* 更新运行状态显示，默认 IDLE；本模块不推断或启动运动。 */
 void Display_SetState(Display_State state);
-void Display_SetPath(Display_Path path);
-/* 题号与最后物理按键分开保存；运行中取消不能误改所选题号。 */
-void Display_SetTask(uint8_t question);
-/* 只记录最后按下的KEY，不选择题号，不再次弹出按键队列。 */
+/* 更新第三行左侧通用信息（最多 8 字符，传 NULL 或空串恢复默认 "INFO: --"）。 */
+void Display_SetInfo(const char *text);
+/* 任务槽位与最后物理按键分开保存；运行中取消不误改所选槽位。 */
+void Display_SetTask(uint8_t task_id);
+/* 只记录最后按下的 KEY，不选择任务，不再次弹出按键队列。 */
 void Display_OnKeyPressed(Key_Id key);
 
 #endif

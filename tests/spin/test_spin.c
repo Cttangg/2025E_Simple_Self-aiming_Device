@@ -11,14 +11,6 @@
 #include "imu_attitude.h"
 #include "display.h"
 #include "task_app.h"
-#include "questions.h"
-const RouteEvent *Question_LogAt(uint8_t index) { (void)index; return NULL; }
-const TrackTrace *Question_TraceAt(uint8_t w, uint8_t i)
-{
-  (void)w;
-  (void)i;
-  return NULL;
-}
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -49,7 +41,6 @@ bool ImuAttitude_GetLatest(ImuAttitude_Sample *s) { (void)s; return false; }
 void Display_OnKeyPressed(Key_Id key) { (void)key; }
 void TaskApp_OnKeyEvent(const Key_Event *event) { (void)event; }
 void TaskApp_Release(void) {}
-bool TaskApp_StartQ4(int32_t laps) { (void)laps; return false; }
 void TaskApp_GetStatus(TaskApp_Status *out) { memset(out, 0, sizeof(*out)); out->state = task_state; }
 void TaskApp_ManualIndicators(void) {}
 void LED_Set(bool v) { (void)v; }

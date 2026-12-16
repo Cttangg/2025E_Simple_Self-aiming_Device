@@ -117,67 +117,6 @@ bool LineTrack_SetGains(int32_t kp_milli, int32_t kd_ms)
   return true;
 }
 
-/* 由1ms中断写入，前台只在出弧时复制历史，停车后读取完整窗口。 */
-static volatile GraySample g_history[GRAY_LOG_PRE + 1U];
-static volatile GraySample g_windows[GRAY_LOG_WINDOWS][GRAY_LOG_SIZE];
-static volatile uint8_t g_history_next, g_window_count, g_pending;
-static volatile uint8_t g_filled[GRAY_LOG_WINDOWS];
-
-void LineTrack_ResetLog(void)
-{
-  uint32_t saved = __get_PRIMASK();
-  __disable_irq();
-  g_window_count = g_pending = 0U;
-  __set_PRIMASK(saved);
-}
-
-void LineTrack_GetArcStatus(LineTrack_Status *out)
-{
-  LineTrack_GetStatus(out);
-  if (out->state != LINE_TRACK_RUNNING || out->bitmap != 0U) { return; }
-  /* 在同一拍取判定位图和历史尾帧，避免跨中断错位。 */
-  uint32_t saved = __get_PRIMASK();
-  __disable_irq();
-  out->bitmap = g_bitmap;
-  uint8_t n = g_window_count;
-  if (out->bitmap == 0U && n < GRAY_LOG_WINDOWS)
-  {
-    uint8_t pos = g_history_next;
-    for (unsigned i = 0; i <= GRAY_LOG_PRE; ++i)
-    {
-      g_windows[n][i] = g_history[pos];
-      if (++pos > GRAY_LOG_PRE) { pos = 0U; }
-    }
-    g_filled[n] = GRAY_LOG_PRE + 1U;
-    g_window_count = n + 1U;
-  }
-  __set_PRIMASK(saved);
-}
-
-uint8_t LineTrack_WindowCount(void) { return g_window_count; }
-
-const volatile GraySample *LineTrack_Window(uint8_t index)
-{
-  if (index >= g_window_count || g_filled[index] != GRAY_LOG_SIZE) { return NULL; }
-  return g_windows[index];
-}
-
-static void log_sample(uint8_t raw, uint8_t voted)
-{
-  GraySample sample = {raw, voted};
-  uint8_t pos = g_history_next;
-  g_history[pos] = sample;
-  g_history_next = pos == GRAY_LOG_PRE ? 0U : pos + 1U;
-  /* 即使发生连续误切换，重叠的窗口也能分别采满。 */
-  for (uint8_t i = g_pending; i < g_window_count; ++i)
-  {
-    uint8_t used = g_filled[i];
-    g_windows[i][used] = sample;
-    g_filled[i] = used + 1U;
-    if (used + 1U == GRAY_LOG_SIZE) { g_pending = i + 1U; }
-  }
-}
-
 void LineTrack_Tick1ms(void)
 {
   uint8_t raw = Grayscale_Read();
@@ -185,7 +124,6 @@ void LineTrack_Tick1ms(void)
   uint8_t bits = (uint8_t)((raw & (g_h1 | g_h2)) | (g_h1 & g_h2));
   g_h2 = g_h1;
   g_h1 = raw;
-  log_sample(raw, bits);
 
   if (bits != g_prev_bits)
   {

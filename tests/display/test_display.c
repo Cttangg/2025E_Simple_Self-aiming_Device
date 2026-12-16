@@ -58,20 +58,20 @@ int main(void)
   submit_result = OLED_OK;
   Display_Init();
   Display_Task();
-  assert(submits == 0U); /* OLED异步初始化尚未完成。 */
+  assert(submits == 0U); /* OLED 异步初始化尚未完成。 */
   ready = true;
   Display_Task();
   assert(submits == 1U);
   expect_line(0, "IMU: CALIBRATING");
   expect_line(1, "STATE: IDLE");
-  expect_line(2, "PATH: --   0.00s");
+  expect_line(2, "INFO: --   0.00s");
   expect_line(3, "TASK: -- KEY:--");
 
   busy = true;
   calibrated = true;
   now = 100U;
   Display_SetState(DISPLAY_RUN);
-  Display_SetPath(DISPLAY_PATH_AC);
+  Display_SetInfo("AIM:LOCK");
   Display_OnKeyPressed(KEY_ID_1);
   Display_SetTask(1U);
   Display_Task();
@@ -84,8 +84,8 @@ int main(void)
   assert(submits == 2U);
   expect_line(0, "IMU: READY");
   expect_line(1, "STATE: RUN");
-  expect_line(2, "PATH: AC   0.00s");
-  expect_line(3, "TASK: H3 KEY:K3");
+  expect_line(2, "AIM:LOCK   0.00s");
+  expect_line(3, "TASK: T3 KEY:K3");
   for (unsigned i = 0U; i < 10U; ++i)
   {
     now += 100U;
@@ -93,17 +93,17 @@ int main(void)
     Display_Task();
   }
   assert(submits == 2U && partial == 10U);
-  expect_line(2, "PATH: AC   1.00s");
+  expect_line(2, "AIM:LOCK   1.00s");
   task.elapsed_ms = 0U;
 
   Display_SetState(DISPLAY_IDLE);
-  Display_SetPath(DISPLAY_PATH_NONE);
+  Display_SetInfo(NULL);
   Display_Task();
   expect_line(1, "STATE: IDLE");
-  expect_line(2, "PATH: --   0.00s");
+  expect_line(2, "INFO: --   0.00s");
   unsigned previous = submits;
   Display_SetState((Display_State)-1);
-  Display_SetPath((Display_Path)99);
+  Display_SetInfo("");
   Display_OnKeyPressed((Key_Id)99);
   Display_Task();
   assert(submits == previous);
@@ -116,17 +116,17 @@ int main(void)
   submit_result = OLED_OK;
   Display_Task();
   assert(submits == previous + 2U); /* 请求未被接受则不能清除刷新标志。 */
-  expect_line(3, "TASK: H4 KEY:K4");
+  expect_line(3, "TASK: T4 KEY:K4");
   Display_OnKeyPressed(KEY_ID_2);
   Display_Task();
-  expect_line(3, "TASK: H4 KEY:K2"); /* 取消按键不改变所选题号。 */
+  expect_line(3, "TASK: T4 KEY:K2"); /* 取消按键不改变所选任务槽位。 */
 
   ready = false;
   Display_Task();
   previous = submits;
   ready = true;
   Display_Task();
-  assert(submits == previous + 1U); /* OLED重新初始化后恢复状态页。 */
+  assert(submits == previous + 1U); /* OLED 重新初始化后恢复状态页。 */
   now += 100U;
   initialized = false;
   Display_Task();
@@ -145,14 +145,12 @@ int main(void)
   Display_SetState(DISPLAY_TIMEOUT);
   Display_Task();
   expect_line(1, "STATE: TIMEOUT");
-  task.target_laps = 4U;
-  Display_SetState(DISPLAY_START);
-  Display_Task();
-  expect_line(3, "TASK: H4 LAP:0/4");
+
+  /* 超长信息截断至 8 字符，不覆盖右侧计时区域。 */
   Display_SetState(DISPLAY_RUN);
-  Display_SetPath(DISPLAY_PATH_AC);
+  Display_SetInfo("ABCDEFGHIJK");
   Display_Task();
-  expect_line(3, "TASK: H4 LAP:1/4");
+  expect_line(2, "ABCDEFGH   0.00s");
   busy = true;
   now += 100U;
   Display_Task();
@@ -164,23 +162,18 @@ int main(void)
   task.elapsed_ms = 12359U;
   Display_Task();
   assert(partial == 12U);
-  expect_line(2, "PATH: AC  12.35s");
-  task.completed_laps = 2U;
-  Display_SetPath(DISPLAY_PATH_CB);
-  Display_Task();
-  expect_line(3, "TASK: H4 LAP:3/4");
-  task.completed_laps = 4U;
+  expect_line(2, "ABCDEFGH  12.35s");
+
   task.elapsed_ms = 35820U;
   Display_SetState(DISPLAY_DONE);
-  Display_SetPath(DISPLAY_PATH_DA);
+  Display_SetInfo("OK");
   Display_Task();
-  expect_line(2, "PATH: DA  35.82s");
-  expect_line(3, "TASK: H4 LAP:4/4");
+  expect_line(2, "OK        35.82s");
   now += 1000U;
   Display_SetState(DISPLAY_READY);
-  Display_SetPath(DISPLAY_PATH_NONE);
+  Display_SetInfo(NULL);
   Display_Task();
-  expect_line(2, "PATH: --  35.82s");
+  expect_line(2, "INFO: --  35.82s");
   assert(partial == 12U);
   puts("Display state, deferred refresh and key selection tests passed");
   return 0;

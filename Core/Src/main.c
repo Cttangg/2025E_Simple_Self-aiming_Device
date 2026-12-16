@@ -31,10 +31,8 @@
 #include "indicator.h"
 #include "line_track.h"
 #include "heading_hold.h"
-#include "ac_test.h"
 #include "display.h"
 #include "task_app.h"
-#include "questions.h"
 
 /* USER CODE END Includes */
 
@@ -162,9 +160,7 @@ int main(void)
     /* USER CODE BEGIN 3 */
     ImuAttitude_Task();
     TaskApp_Task();
-    AcTest_Task();
     LineTrack_Task();
-    Question_TraceTask();
     HeadingHold_Task();
     DebugSerial_Task();
     UART_Task();

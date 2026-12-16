@@ -62,14 +62,12 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Lib/chassis/chassis.c
     Core/Lib/line_track/line_track.c
     Core/Lib/heading_hold/heading_hold.c
-    Core/Lib/ac_test/ac_test.c
     Core/Lib/imu/icm45686.c
     Core/Lib/imu/imu_attitude.c
     Core/Lib/imu/icm45686_port.c
     Core/Lib/debug/debug_serial.c
     Core/Lib/display/display.c
     Core/Lib/task_app/task_app.c
-    Core/Lib/task_app/questions.c
     Core/Lib/motor/motor.c
     Core/Lib/motor/motor_port.c
     Core/Lib/key/key.c
@@ -90,7 +88,6 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Lib/chassis
     Core/Lib/line_track
     Core/Lib/heading_hold
-    Core/Lib/ac_test
     Core/Lib/imu
     Core/Lib/oled
     Core/Lib/key

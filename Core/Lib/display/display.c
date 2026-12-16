@@ -6,10 +6,19 @@
 #include "main.h"
 #include <string.h>
 
-enum { IMU_CALIBRATING = 0, IMU_READY, IMU_ERROR, IMU_UNKNOWN };
-static const char g_state_names[][8] = {"IDLE", "RUN", "DONE", "FAULT", "READY", "START", "CANCEL", "TIMEOUT"};
-static const char g_path_names[][3] = {"--", "AB", "AC", "BC", "CB", "CD", "BD", "DA"};
-static uint8_t g_imu, g_state, g_path, g_task, g_key;
+enum
+{
+  IMU_CALIBRATING = 0,
+  IMU_READY,
+  IMU_ERROR,
+  IMU_UNKNOWN
+};
+
+static const char g_state_names[][8] = {
+  "IDLE", "RUN", "DONE", "FAULT", "READY", "START", "CANCEL", "TIMEOUT"
+};
+static uint8_t g_imu, g_state, g_task, g_key;
+static char g_info[DISPLAY_INFO_MAX_LEN + 1U];
 static bool g_dirty, g_polled;
 static uint32_t g_last_poll_ms;
 static uint32_t g_last_timer_ms;
@@ -18,7 +27,10 @@ static uint32_t g_last_timer_ms;
 static void format_timer(char text[8], uint32_t ms)
 {
   uint32_t cs = ms / 10U;
-  if (cs > 99999U) { cs = 99999U; }
+  if (cs > 99999U)
+  {
+    cs = 99999U;
+  }
   text[0] = cs >= 10000U ? (char)('0' + cs / 10000U) : ' ';
   text[1] = cs >= 1000U ? (char)('0' + cs / 1000U % 10U) : ' ';
   text[2] = (char)('0' + cs / 100U % 10U);
@@ -43,9 +55,9 @@ void Display_Init(void)
 {
   g_imu = IMU_UNKNOWN;
   g_state = DISPLAY_IDLE;
-  g_path = DISPLAY_PATH_NONE;
   g_task = 0U;
   g_key = 0U;
+  memcpy(g_info, "INFO: --", DISPLAY_INFO_MAX_LEN + 1U);
   g_dirty = true;
   g_polled = false;
 }
@@ -59,20 +71,29 @@ void Display_SetState(Display_State state)
   }
 }
 
-void Display_SetPath(Display_Path path)
+void Display_SetInfo(const char *text)
 {
-  if ((unsigned)path < DISPLAY_PATH_COUNT && g_path != (uint8_t)path)
+  char next[DISPLAY_INFO_MAX_LEN + 1U];
+  const char *src = (text != NULL && text[0] != '\0') ? text : "INFO: --";
+  unsigned i = 0U;
+  while (i < DISPLAY_INFO_MAX_LEN && src[i] != '\0')
   {
-    g_path = (uint8_t)path;
+    next[i] = src[i];
+    ++i;
+  }
+  next[i] = '\0';
+  if (strcmp(g_info, next) != 0)
+  {
+    memcpy(g_info, next, i + 1U);
     g_dirty = true;
   }
 }
 
-void Display_SetTask(uint8_t question)
+void Display_SetTask(uint8_t task_id)
 {
-  if (question <= KEY_COUNT && g_task != question)
+  if (task_id <= KEY_COUNT && g_task != task_id)
   {
-    g_task = question;
+    g_task = task_id;
     g_dirty = true;
   }
 }
@@ -121,8 +142,11 @@ void Display_Task(void)
   format_timer(timer, task.elapsed_ms);
   if (!g_dirty)
   {
-    /* 只有时间变化时，更新第三行第10～16列。忙时保留刷新请求。 */
-    if (OLED_ShowString(3U, 10U, timer, 2U) == OLED_OK) { g_last_timer_ms = now; }
+    /* 只有时间变化时，更新第三行第 10～16 列。忙时保留刷新请求。 */
+    if (OLED_ShowString(3U, 10U, timer, 2U) == OLED_OK)
+    {
+      g_last_timer_ms = now;
+    }
     return;
   }
 
@@ -131,29 +155,20 @@ void Display_Task(void)
       (g_imu == IMU_ERROR ? "IMU: ERROR" : "IMU: CALIBRATING"));
   put_text(lines[1], "STATE: ");
   memcpy(&lines[1][7], g_state_names[g_state], strlen(g_state_names[g_state]));
-  put_text(lines[2], "PATH: ");
-  memcpy(&lines[2][6], g_path_names[g_path], 2U);
+  put_text(lines[2], g_info);
   memcpy(&lines[2][9], timer, 7U);
   put_text(lines[3], "TASK: -- KEY:--");
   if (g_task != 0U)
   {
-    lines[3][6] = 'H';
+    lines[3][6] = 'T';
     lines[3][7] = (char)('0' + g_task);
   }
-  if (g_task == 4U && task.target_laps != 0U)
-  {
-    uint8_t lap = task.completed_laps;
-    if (g_state == DISPLAY_RUN && lap < task.target_laps) { ++lap; }
-    memcpy(&lines[3][9], "LAP:0/0", 7U);
-    lines[3][13] = (char)('0' + lap);
-    lines[3][15] = (char)('0' + task.target_laps);
-  }
-  else if (g_key != 0U)
+  if (g_key != 0U)
   {
     lines[3][13] = 'K';
     lines[3][14] = (char)('0' + g_key);
   }
-  /* 驱动同步复制64字节文本，返回后栈缓冲可立即复用。 */
+  /* 驱动同步复制 64 字节文本，返回后栈缓冲可立即复用。 */
   if (OLED_ShowFourLines(lines[0], lines[1], lines[2], lines[3]) == OLED_OK)
   {
     g_dirty = false;

@@ -54,19 +54,6 @@ void LineTrack_Task(void);
 /* 读取最新状态快照（空闲态也可用于 scope 3 实时观测位图与误差）。 */
 void LineTrack_GetStatus(LineTrack_Status *out);
 
-/* Q3/Q4出弧诊断。第20号样本为路线实际读到的全白帧，后续采样跨控制器切换。 */
-#define GRAY_LOG_PRE 20U
-#define GRAY_LOG_SIZE 100U
-#define GRAY_LOG_WINDOWS 8U
-typedef struct
-{
-  uint8_t raw, voted;
-} GraySample;
-void LineTrack_ResetLog(void);
-void LineTrack_GetArcStatus(LineTrack_Status *out);
-uint8_t LineTrack_WindowCount(void);
-const volatile GraySample *LineTrack_Window(uint8_t index);
-
 #ifdef __cplusplus
 }
 #endif
