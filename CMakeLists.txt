@@ -53,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Lib/chassis/chassis.c
     Core/Lib/line_track/line_track.c
     Core/Lib/heading_hold/heading_hold.c
+    Core/Lib/square_track/square_track.c
     Core/Lib/imu/icm45686.c
     Core/Lib/imu/imu_attitude.c
     Core/Lib/imu/icm45686_port.c
@@ -77,6 +78,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Lib/chassis
     Core/Lib/line_track
     Core/Lib/heading_hold
+    Core/Lib/square_track
     Core/Lib/imu
     Core/Lib/oled
     Core/Lib/key

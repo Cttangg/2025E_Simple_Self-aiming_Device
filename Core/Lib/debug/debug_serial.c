@@ -9,6 +9,8 @@
 #include "chassis_config.h"
 #include "line_track.h"
 #include "heading_hold.h"
+#include "square_track.h"
+#include "square_track_config.h"
 #include "icm45686.h"
 #include "imu_attitude.h"
 #include "indicator.h"
@@ -22,7 +24,7 @@ static uint16_t g_length, g_sent;
 static uint8_t g_command_length, g_discard;
 static uint8_t g_key_log[KEY_EVENT_QUEUE_SIZE], g_key_head, g_key_tail, g_key_count;
 static uint32_t g_last_send;
-static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4外环10ms；6双轮启动20ms。 */
+static uint8_t g_scope; /* 0综合；1/2电机5ms；3/4/5外环与正方形循迹10ms；6双轮启动20ms。 */
 
 static void append(char c) { g_tx[g_length++] = c; }
 static void fw_prefix(void) { append('f'); append('w'); append(':'); }
@@ -106,7 +108,7 @@ static bool reject_driver_command(const char *cmd)
   LineTrack_Status line;
   HeadingHold_GetStatus(&heading);
   LineTrack_GetStatus(&line);
-  return heading.state == HEADING_HOLD_RUNNING || line.state == LINE_TRACK_RUNNING;
+  return SquareTrack_Active() || heading.state == HEADING_HOLD_RUNNING || line.state == LINE_TRACK_RUNNING;
 }
 
 static void command(void)
@@ -133,8 +135,32 @@ static void command(void)
 
   if (reject_driver_command(cmd)) { return; }
 
+  if ((count == 1U || count == 2U) && strcmp(cmd, "sq") == 0)
+  {
+    if (values[0] >= 0 && values[0] <= (int32_t)SQUARE_TRACK_MAX_LAPS)
+    {
+      HeadingHold_Stop();
+      (void)SquareTrack_Start((uint8_t)values[0],
+                              count == 2U ? values[1] : SQUARE_TRACK_CRUISE_MMPS);
+    }
+    return;
+  }
+  if (count == 3U && strcmp(cmd, "sqturn") == 0)
+  {
+    (void)SquareTrack_SetTurnProfile(values[0], values[1], values[2]);
+    return;
+  }
+  if (count == 3U && strcmp(cmd, "sqcfg") == 0)
+  {
+    if (values[0] >= 0 && values[0] <= 1 && values[1] >= 1 && values[1] <= 255)
+    {
+      (void)SquareTrack_SetTrigger((uint8_t)values[0], (uint8_t)values[1], values[2]);
+    }
+    return;
+  }
   if (count <= 1U && strcmp(cmd, "go") == 0)
   {
+    SquareTrack_Stop();
     if (LineTrack_Start(count == 1U ? values[0] : CHASSIS_CRUISE_MMPS))
     {
       HeadingHold_Stop();
@@ -143,6 +169,7 @@ static void command(void)
   }
   if (count == 1U && strcmp(cmd, "imu") == 0)
   {
+    SquareTrack_Stop();
     if (HeadingHold_StartTurn(values[0]))
     {
       LineTrack_Stop();
@@ -151,6 +178,7 @@ static void command(void)
   }
   if (count <= 2U && strcmp(cmd, "head") == 0)
   {
+    SquareTrack_Stop();
     if (HeadingHold_Start(count >= 1U ? values[0] : CHASSIS_CRUISE_MMPS,
                           count == 2U ? values[1] : 0))
     {
@@ -172,6 +200,7 @@ static void command(void)
   {
     if (strcmp(cmd, "stop") == 0)
     {
+      SquareTrack_Stop();
       LineTrack_Stop();
       HeadingHold_Stop();
       Motor_StopAll();
@@ -181,7 +210,7 @@ static void command(void)
   if (count == 1U)
   {
     int32_t value = values[0];
-    if (strcmp(cmd, "scope") == 0 && ((value >= 0 && value <= 4) || value == 6))
+    if (strcmp(cmd, "scope") == 0 && value >= 0 && value <= 6)
     {
       g_scope = (uint8_t)value;
       g_last_send = HAL_GetTick();
@@ -252,6 +281,25 @@ static void heading_telemetry(void)
   field(status.dv_mmps);
   field(status.base_mmps);
   number(status.state);
+  append('\n');
+}
+
+static void square_telemetry(void)
+{
+  SquareTrack_Status status;
+  SquareTrack_GetStatus(&status);
+  fw_prefix();
+  field((int32_t)HAL_GetTick());
+  field((int32_t)status.elapsed_ms);
+  field(status.state);
+  field(status.corner_cnt);
+  field(status.edge_mm);
+  field(status.turn_01deg);
+  binary_field(status.bitmap);
+  field(status.err_01mm);
+  field(status.dv_mmps);
+  field(status.base_mmps);
+  number(status.error);
   append('\n');
 }
 
@@ -338,6 +386,10 @@ void DebugSerial_Task(void)
   Key_Event event;
   if (Key_ReadEvent(&event))
   {
+    if (event.type == KEY_EVENT_PRESSED && SquareTrack_Active())
+    {
+      SquareTrack_Stop();
+    }
     if (event.type == KEY_EVENT_PRESSED && event.key < KEY_COUNT && g_key_count < KEY_EVENT_QUEUE_SIZE)
     {
       g_key_log[g_key_head] = event.key;
@@ -384,6 +436,7 @@ void DebugSerial_Task(void)
     {
       g_last_send = HAL_GetTick();
       if (g_scope == 6U) { startup_telemetry(); }
+      else if (g_scope == 5U) { square_telemetry(); }
       else if (g_scope == 4U) { heading_telemetry(); }
       else if (g_scope == 3U) { line_telemetry(); }
       else if (g_scope) { response_telemetry(); }

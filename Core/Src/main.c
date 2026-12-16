@@ -31,6 +31,7 @@
 #include "indicator.h"
 #include "line_track.h"
 #include "heading_hold.h"
+#include "square_track.h"
 
 /* USER CODE END Includes */
 
@@ -155,6 +156,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     ImuAttitude_Task();
+    SquareTrack_Task();
     LineTrack_Task();
     HeadingHold_Task();
     DebugSerial_Task();
