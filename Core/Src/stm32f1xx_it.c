@@ -22,7 +22,6 @@
 #include "stm32f1xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "debug_serial.h"
 #include "icm45686.h"
 #include "key.h"
 #include "line_track.h"

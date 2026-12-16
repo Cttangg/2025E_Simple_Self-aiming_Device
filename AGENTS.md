@@ -9,7 +9,7 @@ CMake 与 CubeMX 工程名称为 `2025E_Simple_Self-aiming_Device`（对应 `202
 ## 模块与接口
 
 - `Core/Src`、`Core/Inc`：CubeMX 初始化与中断入口。
-- `Core/Lib`：uart、debug、motor、grayscale、key、indicator、oled、imu、can_bus、chassis、line_track、heading_hold、ac_test、task_app、display。`*_port` 封装硬件，`*_config` 管理参数。
+- `Core/Lib`：uart、debug、motor、grayscale、key、indicator、oled、imu、can_bus、chassis、line_track、heading_hold、task_app、display。`*_port` 封装硬件，`*_config` 管理参数。
 - `Drivers` 及 `imu/vendor`：保留厂商代码；新源码和包含路径注册在根 `CMakeLists.txt`。
 - `docs` 记录接口、外设、调试记录和开发计划；`tests` 为主机桩测试；`build` 忽略提交。
 
@@ -44,10 +44,8 @@ Debug 默认 `-O2 -g3`，Release 为 `-Os -g0`，使用同名预设构建；产�
 提交使用 `feat:`、`fix:`、`refactor:`、`docs:`、`chore:` 加中文说明，排除构建产物，每个阶段独立提交以便回退。评审说明目的、影响及验证结果。
 
 后续迁移顺序：
-1. 第三阶段：按模块职责剥离 2024H 业务代码（移除 `ac_test`、清空 `task_app` 旧题目逻辑、重构 `display`、清理 `debug_serial` 旧题目专用命令与黑匣子旧路线逻辑）。
-2. 第四阶段：建立通用底盘基线，统计 Flash/RAM 变化并完成主机回归测试，打标签 `baseline-chassis-v1.0`。
-3. 第五阶段：整理文档与测试，清理旧赛题专用文档与样例压缩包，保留底层驱动与标定记录。
-4. 第六阶段：明确 2025E 新项目硬件组成与需求后开展新功能开发。
+1. 第五阶段：整理文档与测试，清理旧赛题专用文档与样例压缩包，保留底层驱动与标定记录，更新外设绑定表与通用串口命令手册。
+2. 第六阶段：明确 2025E 新项目硬件组成与需求后开展新功能开发。
 
 不得把待剥离模块、未完成阶段或参数初值写为已完成结果。
 
