@@ -31,8 +31,6 @@
 #include "indicator.h"
 #include "line_track.h"
 #include "heading_hold.h"
-#include "display.h"
-#include "task_app.h"
 
 /* USER CODE END Includes */
 
@@ -145,8 +143,6 @@ int main(void)
   (void)Icm45686_Init();
   ImuAttitude_Init();
   (void)OLED_Init();
-  Display_Init();
-  TaskApp_Init();
   DebugSerial_Init();
 
   /* USER CODE END 2 */
@@ -159,13 +155,11 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     ImuAttitude_Task();
-    TaskApp_Task();
     LineTrack_Task();
     HeadingHold_Task();
     DebugSerial_Task();
     UART_Task();
     OLED_Task();
-    Display_Task();
   }
   /* USER CODE END 3 */
 }
